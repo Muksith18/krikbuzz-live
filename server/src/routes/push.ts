@@ -78,6 +78,8 @@ export function pushRoutes(app: FastifyInstance, ctx: AppContext): void {
 /** Visible on /status so push delivery can be checked live. */
 export const pushStats = { wickets: 0, throttled: 0, sent: 0, failed: 0, lastError: null as string | null, lastSentAt: null as string | null };
 
+const fanOutRunning = new Set<string>();
+
 /** Leader-only: push a wicket alert to subscribers of the match (max one per 30 s). */
 export async function pushWicket(ctx: AppContext, ball: Ball): Promise<number> {
   if (!pushConfigured(ctx) || !ball.isWicket || !ball.wicket) return 0;
@@ -95,8 +97,12 @@ export async function pushWicket(ctx: AppContext, ball: Ball): Promise<number> {
   });
   // Stream through ALL subscriptions page by page (keyset on endpoint): each page is sent
   // and discarded, so memory stays bounded and nobody is ever dropped by a cap.
+  if (fanOutRunning.has(ball.matchId)) return 0; // one fan-out per match at a time
+  fanOutRunning.add(ball.matchId);
+  const deadline = Date.now() + 25_000; // finish before the next alert may start
   let sent = 0;
-  for (let after = ''; ; ) {
+  try {
+  for (let after = ''; Date.now() < deadline; ) {
     const page = await ctx.db.query<{ endpoint: string; p256dh: string; auth: string }>(
       'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE match_id = $1 AND endpoint > $2 ORDER BY endpoint LIMIT 500',
       [ball.matchId, after],
@@ -105,6 +111,9 @@ export async function pushWicket(ctx: AppContext, ball: Ball): Promise<number> {
     after = page[page.length - 1].endpoint;
     sent += await sendPage(ctx, page, payload);
     if (page.length < 500) break;
+  }
+  } finally {
+    fanOutRunning.delete(ball.matchId);
   }
   pushStats.sent += sent;
   if (sent) pushStats.lastSentAt = new Date().toISOString();
@@ -124,8 +133,9 @@ async function sendPage(ctx: AppContext, subs: Array<{ endpoint: string; p256dh:
           const code = (err as { statusCode?: number }).statusCode;
           pushStats.failed += 1;
           pushStats.lastError = `push service HTTP ${code ?? 'network'} at ${new Date().toISOString()}`;
-          // Gone, invalid or forbidden (any permanent 4xx except rate limiting) => remove it.
-          if (code && code >= 400 && code < 500 && code !== 429) {
+          // Only 'gone' (404/410) deletes a subscription. A 401/403 usually means OUR VAPID
+          // config is wrong, and deleting on it would wipe every fan's subscription.
+          if (code === 404 || code === 410) {
             await ctx.db.query('DELETE FROM push_subscriptions WHERE endpoint = $1', [s.endpoint]);
           }
         }
