@@ -46,3 +46,12 @@ describe('blocklist', () => {
     expect(checkBlocklist(text).blocked).toBe(false);
   });
 });
+
+describe('strict mode (AI moderator unavailable)', () => {
+  it('blocks mild insults the normal blocklist leaves to the LLM', async () => {
+    const { checkStrict } = await import('../../server/src/chat/blocklist');
+    expect(checkStrict('umpire you are blind and useless').blocked).toBe(true);
+    expect(checkStrict('all you fans are brainless sheep').blocked).toBe(true);
+    expect(checkStrict('great over, well bowled').blocked).toBe(false);
+  });
+});

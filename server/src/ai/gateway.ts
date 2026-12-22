@@ -41,9 +41,21 @@ class ProviderError extends Error {
   constructor(
     message: string,
     public status: number,
+    /** from Retry-After / x-ratelimit-reset headers, when the provider sends them */
+    public retryAfterMs: number | null = null,
   ) {
     super(message);
   }
+}
+
+/** Parse "14m24s", "18.09s", "2h0m0s" or plain seconds into ms. */
+function retryAfterOf(res: Response): number | null {
+  const raw = res.headers.get('retry-after') ?? res.headers.get('x-ratelimit-reset-requests') ?? res.headers.get('x-ratelimit-reset-tokens');
+  if (!raw) return null;
+  if (/^\d+(\.\d+)?$/.test(raw)) return Number(raw) * 1000;
+  let ms = 0;
+  for (const [, n, u] of raw.matchAll(/(\d+(?:\.\d+)?)(h|m|s|ms)/g)) ms += Number(n) * (u === 'h' ? 3600e3 : u === 'm' ? 60e3 : u === 's' ? 1e3 : 1);
+  return ms || null;
 }
 
 /** Provider order per purpose (see takeDaily for why they differ). */
@@ -136,8 +148,10 @@ export class AiGateway {
         // one request's content must not let a user switch the provider off for everyone.
         const status = err instanceof ProviderError ? err.status : 0;
         if (status === 429) {
-          // Quota exhausted (often the daily one): stop asking this provider for a while.
-          br.openUntil = Date.now() + 10 * 60_000;
+          // Rate limited: wait exactly as long as the provider says (per-minute limits are short,
+          // daily ones long), capped at 30 min; 60 s when it doesn't say.
+          const wait = err instanceof ProviderError && err.retryAfterMs ? err.retryAfterMs : 60_000;
+          br.openUntil = Date.now() + Math.min(wait, 30 * 60_000);
         } else if (status === 0 || status >= 500) {
           br.failures += 1;
           if (br.failures >= 3) br.openUntil = Date.now() + 30_000;
@@ -172,7 +186,10 @@ export class AiGateway {
         const used = await this.bus.incr(`ai:day:${day}:commentary`);
         if (used > this.config.aiDailyCapCommentary) return false;
       }
-      const cap = p === 'groq' ? this.config.aiDailyCapGroq : this.config.aiDailyCapGemini;
+      // A slice of each model's daily quota is reserved for moderation, so Ask/commentary
+      // traffic (which anonymous users can drive) can never leave chat unmoderated.
+      const full = p === 'groq' ? this.config.aiDailyCapGroq : this.config.aiDailyCapGemini;
+      const cap = purpose === 'moderation' ? full : Math.floor(full * 0.7);
       const n = await this.bus.incr(`ai:day:${day}:${p}:${model}`);
       return n <= cap;
     } catch {
@@ -217,7 +234,7 @@ export class AiGateway {
         }),
       }),
     );
-    if (!res.ok) throw new ProviderError(`groq ${res.status}`, res.status);
+    if (!res.ok) throw new ProviderError(`groq ${res.status}`, res.status, retryAfterOf(res));
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
     const text = data.choices?.[0]?.message?.content;
     if (!text) throw new ProviderError('groq empty', 422);
@@ -244,7 +261,7 @@ export class AiGateway {
         }),
       }),
     );
-    if (!res.ok) throw new ProviderError(`gemini ${res.status}`, res.status);
+    if (!res.ok) throw new ProviderError(`gemini ${res.status}`, res.status, retryAfterOf(res));
     const data = (await res.json()) as {
       promptFeedback?: { blockReason?: string };
       candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string }> } }>;

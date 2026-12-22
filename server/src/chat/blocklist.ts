@@ -86,3 +86,20 @@ export function checkBlocklist(raw: string): BlockResult {
   }
   return { blocked: false, reason: null };
 }
+
+/**
+ * Degraded mode: used only when the LLM moderator is unavailable (outage or quota).
+ * Milder, context-dependent insults that we normally leave to the LLM are blocked too,
+ * so running out of AI quota makes moderation stricter, never looser.
+ */
+const MILD = new Set([
+  'stupid', 'dumb', 'useless', 'clown', 'clowns', 'blind', 'sheep', 'brainless', 'trash', 'garbage', 'pathetic', 'loser', 'losers',
+  'fool', 'fools', 'joker', 'idiotic', 'worthless', 'shameless', 'disgrace', 'hate', 'ugly', 'fat', 'noob', 'bakwas', 'pagal', 'bekaar',
+]);
+
+export function checkStrict(raw: string): BlockResult {
+  const base = checkBlocklist(raw);
+  if (base.blocked) return base;
+  const words = normalise(raw).replace(/'/g, '').split(/[^\p{L}]+/u).filter(Boolean);
+  return words.some((w) => MILD.has(w)) ? { blocked: true, reason: 'strict mode (AI moderator unavailable)' } : { blocked: false, reason: null };
+}

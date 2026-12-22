@@ -14,7 +14,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { chatSchema, type ChatMessage } from '@krikbuzz/shared';
 import type { AppContext } from '../context';
-import { checkBlocklist } from '../chat/blocklist';
+import { checkBlocklist, checkStrict } from '../chat/blocklist';
 import { moderateWithLlm } from '../chat/moderation';
 import { HttpError, clientNetwork, parse, rateLimit, requireUser, type AuthedUser } from '../http';
 import { protectedEmails } from '../users/seed';
@@ -98,6 +98,15 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
       // The slot stays used: LLM-blocked spam must cost the sender, not the shared AI budget.
       await onBlocked(ctx, row.id, user, text, 'llm', verdict.category, ip);
       throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
+    }
+
+    // AI moderator unavailable (outage/quota): fall back to a STRICTER local filter.
+    if (verdict.verdict === 'unavailable') {
+      const strict = checkStrict(text);
+      if (strict.blocked) {
+        await onBlocked(ctx, row.id, user, text, 'strict', strict.reason ?? 'strict', ip);
+        throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
+      }
     }
 
     const message = await publishChat(ctx, row.id, user, text);
