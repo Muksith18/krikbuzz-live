@@ -1,0 +1,95 @@
+/**
+ * Bonus: Web Push notifications for wickets.
+ *  - Fans subscribe from the browser (VAPID). Anonymous fans may subscribe too.
+ *  - Only real push-service endpoints are accepted (the server POSTs to the endpoint,
+ *    so arbitrary URLs would be an SSRF hole).
+ *  - The simulator leader sends at most one wicket push per 30 s; dead subscriptions
+ *    (404/410) are deleted.
+ */
+import type { FastifyInstance } from 'fastify';
+import webpush from 'web-push';
+import { z } from 'zod';
+import type { Ball } from '@krikbuzz/shared';
+import type { AppContext } from '../context';
+import { HttpError, clientNetwork, optionalUser, parse, rateLimit } from '../http';
+
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /\.push\.apple\.com$/, /\.notify\.windows\.com$/, /^android\.googleapis\.com$/];
+
+export function isAllowedEndpoint(endpoint: string): boolean {
+  try {
+    const u = new URL(endpoint);
+    return u.protocol === 'https:' && PUSH_HOSTS.some((re) => re.test(u.hostname));
+  } catch {
+    return false;
+  }
+}
+
+const subSchema = z.object({
+  matchId: z.string().trim().min(1).max(40).catch('demo').default('demo'),
+  subscription: z.object({
+    endpoint: z.string().url().max(1000),
+    keys: z.object({ p256dh: z.string().min(10).max(200), auth: z.string().min(8).max(100) }),
+  }),
+});
+
+export function pushConfigured(ctx: AppContext): boolean {
+  return !!(ctx.config.vapidPublicKey && ctx.config.vapidPrivateKey);
+}
+
+export function pushRoutes(app: FastifyInstance, ctx: AppContext): void {
+  if (pushConfigured(ctx)) webpush.setVapidDetails(ctx.config.vapidSubject, ctx.config.vapidPublicKey!, ctx.config.vapidPrivateKey!);
+
+  app.get('/api/push/vapid', async () => ({ publicKey: ctx.config.vapidPublicKey, enabled: pushConfigured(ctx) }));
+
+  app.post('/api/push/subscribe', async (req, reply) => {
+    if (!pushConfigured(ctx)) throw new HttpError(503, 'PUSH_UNAVAILABLE', 'Push notifications are not configured');
+    await rateLimit(ctx, `push:${clientNetwork(req)}`, 20, 60_000);
+    const body = parse(subSchema, req.body);
+    if (!isAllowedEndpoint(body.subscription.endpoint)) throw new HttpError(400, 'INVALID_ENDPOINT', 'Not a browser push service endpoint');
+    const user = await optionalUser(ctx, req);
+    await ctx.db.query(
+      `INSERT INTO push_subscriptions (endpoint, user_id, match_id, p256dh, auth) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, match_id = EXCLUDED.match_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth`,
+      [body.subscription.endpoint, user?.id ?? null, body.matchId, body.subscription.keys.p256dh, body.subscription.keys.auth],
+    );
+    return reply.code(201).send({ ok: true });
+  });
+
+  app.post('/api/push/unsubscribe', async (req) => {
+    const { endpoint } = parse(z.object({ endpoint: z.string().max(1000) }), req.body);
+    await ctx.db.query('DELETE FROM push_subscriptions WHERE endpoint = $1', [endpoint]);
+    return { ok: true };
+  });
+}
+
+/** Leader-only: push a wicket alert to subscribers of the match (max one per 30 s). */
+export async function pushWicket(ctx: AppContext, ball: Ball): Promise<number> {
+  if (!pushConfigured(ctx) || !ball.isWicket || !ball.wicket) return 0;
+  const gate = await ctx.bus.rateReserve(`rl:push-wicket:${ball.matchId}`, String(ball.seq), 1, 30_000);
+  if (!gate.ok) return 0;
+  const subs = await ctx.db.query<{ endpoint: string; p256dh: string; auth: string }>(
+    'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE match_id = $1 LIMIT 5000',
+    [ball.matchId],
+  );
+  const payload = JSON.stringify({
+    title: `Wicket! ${ball.battingTeam} ${ball.score.runs}/${ball.score.wickets}`,
+    body: `${ball.wicket.playerOut} is out (${ball.wicket.kind}), bowled by ${ball.bowler}. ${ball.score.overs} overs.`,
+    url: `/match/${ball.matchId}`,
+    tag: `wicket-${ball.matchId}`,
+  });
+  let sent = 0;
+  for (let i = 0; i < subs.length; i += 25) {
+    await Promise.all(
+      subs.slice(i, i + 25).map(async (s) => {
+        try {
+          await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 60, urgency: 'high' });
+          sent += 1;
+        } catch (err) {
+          const code = (err as { statusCode?: number }).statusCode;
+          if (code === 404 || code === 410) await ctx.db.query('DELETE FROM push_subscriptions WHERE endpoint = $1', [s.endpoint]);
+        }
+      }),
+    );
+  }
+  return sent;
+}

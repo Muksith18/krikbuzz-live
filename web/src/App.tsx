@@ -4,6 +4,8 @@ import { Layout } from './components/Layout';
 import { Home } from './pages/Home';
 import { Match } from './pages/Match';
 import { AuthPage } from './pages/Auth';
+import { Admin } from './pages/Admin';
+import { Status } from './pages/Status';
 
 function NotFound() {
   return (
@@ -27,6 +29,8 @@ export function App() {
             <Route path="/match/:id" element={<Match />} />
             <Route path="/login" element={<AuthPage mode="login" />} />
             <Route path="/signup" element={<AuthPage mode="signup" />} />
+            <Route path="/admin" element={<Admin />} />
+            <Route path="/status" element={<Status />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Layout>

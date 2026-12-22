@@ -33,6 +33,10 @@ import { buildInningsSummary } from './ai/summary';
 import { templateLine } from './ai/templates';
 import { askRoutes } from './routes/ask';
 import { botsAfterBall } from './bots';
+import multipart from '@fastify/multipart';
+import { pushRoutes, pushWicket } from './routes/push';
+import { voiceRoutes } from './routes/voice';
+import { adminRoutes } from './routes/admin';
 import { leaderboard, scoreAfterBall } from './predictions/service';
 
 export interface BuiltApp {
@@ -107,6 +111,9 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
         await hub.broadcast(ball.matchId, { type: 'leaderboard', matchId: ball.matchId, leaderboard: rows });
       }
 
+      // Bonus: wicket push notifications (throttled, leader-only).
+      if (ball.isWicket && ball.matchId === 'demo') void pushWicket(ctx, ball).catch(() => {});
+
       // Labelled demo bots: predict the next over, one chat line per over.
       await botsAfterBall(ctx, ball, after);
 
@@ -165,6 +172,10 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
   predictionRoutes(app, ctx);
   chatRoutes(app, ctx);
   askRoutes(app, ctx);
+  pushRoutes(app, ctx);
+  adminRoutes(app, ctx);
+  await app.register(multipart, { limits: { fileSize: 1024 * 1024, files: 1, fields: 5 } });
+  voiceRoutes(app, ctx);
 
   // ---- static SPA (production build of /web) ----------------------------------
   const webDist = config.webDist ?? resolve(process.cwd(), 'web/dist');

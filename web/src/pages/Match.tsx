@@ -12,6 +12,7 @@ import { LeaderboardPanel } from '../components/LeaderboardPanel';
 import { ChatPanel } from '../components/ChatPanel';
 import { AskPanel } from '../components/AskPanel';
 import { SummaryCard } from '../components/SummaryCard';
+import { WicketAlerts } from '../components/WicketAlerts';
 
 const TABS: TabDef[] = [
   { id: 'live', label: 'Live' },
@@ -51,7 +52,10 @@ export function Match() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="font-score text-2xl font-semibold text-haze">{summary.title}</h1>
-        <ConnectionPill state={feed.conn} fans={feed.fans} />
+        <div className="flex items-center gap-2">
+          <ConnectionPill state={feed.conn} fans={feed.fans} />
+          {summary.status === 'live' && <WicketAlerts matchId={id} />}
+        </div>
       </div>
 
       {feed.conn !== 'live' && feed.conn !== 'connecting' && (
