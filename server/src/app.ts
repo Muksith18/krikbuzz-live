@@ -24,6 +24,10 @@ import { systemRoutes } from './routes/system';
 import { authRoutes } from './routes/auth';
 import { matchRoutes } from './routes/matches';
 import { simulateRoutes } from './routes/simulate';
+import { predictionRoutes } from './routes/predictions';
+import { chatRoutes } from './routes/chat';
+import { AiGateway } from './ai/gateway';
+import { leaderboard, scoreAfterBall } from './predictions/service';
 
 export interface BuiltApp {
   app: FastifyInstance;
@@ -66,7 +70,19 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
     sims.set(m.id, sim);
   }
 
-  const ctx: AppContext = { config, db, bus, hub, tokens: new TokenService(config.jwtSecret), sims, startedAt: Date.now() };
+  const ai = new AiGateway(config, db);
+  const ctx: AppContext = { config, db, bus, hub, tokens: new TokenService(config.jwtSecret), sims, ai, startedAt: Date.now() };
+
+  // Leader-only work after each ball: score the over, push the live leaderboard.
+  for (const sim of sims.values()) {
+    sim.onBall(async ({ ball, after }) => {
+      const result = await scoreAfterBall(db, ball, after);
+      if (!result) return;
+      await hub.broadcast(ball.matchId, { type: 'over_result', ...result });
+      const { rows } = await leaderboard(db, ball.matchId, { scope: 'all', gameNo: ball.gameNo, limit: 20 });
+      await hub.broadcast(ball.matchId, { type: 'leaderboard', matchId: ball.matchId, leaderboard: rows });
+    });
+  }
 
   await app.register(helmet, {
     contentSecurityPolicy: {
@@ -104,6 +120,8 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
   authRoutes(app, ctx);
   matchRoutes(app, ctx);
   simulateRoutes(app, ctx);
+  predictionRoutes(app, ctx);
+  chatRoutes(app, ctx);
 
   // ---- static SPA (production build of /web) ----------------------------------
   const webDist = config.webDist ?? resolve(process.cwd(), 'web/dist');

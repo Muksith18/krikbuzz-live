@@ -1,0 +1,115 @@
+/**
+ * Fan chat. Pipeline for POST, in order:
+ *  1. validate (1-280 chars, control chars stripped)      400
+ *  2. muted?                                              403
+ *  3. local blocklist (instant, works without the LLM)    422  (doesn't use a rate-limit slot)
+ *  4. reserve a rate-limit slot: 5 per 10 s per user      429  (atomic in Redis, across replicas)
+ *  5. LLM moderation, 800 ms budget                       422  (slot given back)
+ *     - LLM slow/down => FAIL OPEN: publish, re-check in the background,
+ *       and retract with a `chat_removed` event if it is flagged later
+ *  6. store + broadcast to every fan of the match         201
+ */
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { chatSchema, type ChatMessage } from '@krikbuzz/shared';
+import type { AppContext } from '../context';
+import { checkBlocklist } from '../chat/blocklist';
+import { moderateWithLlm } from '../chat/moderation';
+import { HttpError, parse, rateLimit, requireUser } from '../http';
+import { requireMatch } from './matches';
+
+export const CHAT_LIMIT = 5;
+export const CHAT_WINDOW_MS = 10_000;
+
+async function logModeration(ctx: AppContext, matchId: string, userId: string, text: string, stage: string, reason: string) {
+  await ctx.db
+    .query('INSERT INTO moderation_log (match_id, user_id, text, stage, reason) VALUES ($1,$2,$3,$4,$5)', [matchId, userId, text, stage, reason])
+    .catch(() => {});
+}
+
+/** Store + broadcast a chat message (also used by the demo bots). */
+export async function publishChat(ctx: AppContext, matchId: string, user: { id: string; name: string; isBot: boolean }, text: string): Promise<ChatMessage> {
+  const id = randomUUID();
+  const rows = await ctx.db.query<{ created_at: Date }>(
+    'INSERT INTO chat_messages (id, match_id, user_id, text) VALUES ($1,$2,$3,$4) RETURNING created_at',
+    [id, matchId, user.id, text],
+  );
+  const message: ChatMessage = {
+    id,
+    matchId,
+    text,
+    user: { id: user.id, name: user.name, isBot: user.isBot },
+    createdAt: new Date(rows[0].created_at).toISOString(),
+  };
+  await ctx.hub.broadcast(matchId, { type: 'chat', message });
+  return message;
+}
+
+export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
+  app.post<{ Params: { id: string } }>('/api/matches/:id/chat', async (req, reply) => {
+    const user = await requireUser(ctx, req);
+    const row = await requireMatch(ctx, req.params.id);
+    if (user.mutedUntil && user.mutedUntil.getTime() > Date.now()) {
+      throw new HttpError(403, 'MUTED', `You are muted until ${user.mutedUntil.toISOString()}`);
+    }
+    const { text } = parse(chatSchema, req.body);
+
+    const local = checkBlocklist(text);
+    if (local.blocked) {
+      await logModeration(ctx, row.id, user.id, text, 'blocklist', local.reason ?? 'blocked');
+      throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
+    }
+
+    const slot = await rateLimit(ctx, `chat:${user.id}`, CHAT_LIMIT, CHAT_WINDOW_MS, 'Slow down: at most 5 messages every 10 seconds');
+
+    const verdict = await moderateWithLlm(ctx.ai, text, 800);
+    if (verdict.verdict === 'block') {
+      await ctx.bus.rateRelease(`rl:chat:${user.id}`, slot);
+      await logModeration(ctx, row.id, user.id, text, 'llm', verdict.category);
+      throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
+    }
+
+    const message = await publishChat(ctx, row.id, user, text);
+
+    if (verdict.verdict === 'unavailable' && ctx.ai.enabled) {
+      // Fail-open path: re-check with a relaxed timeout; retract if it turns out abusive.
+      setTimeout(() => {
+        void (async () => {
+          const later = await moderateWithLlm(ctx.ai, text, 5000);
+          if (later.verdict !== 'block') return;
+          await ctx.db.query("UPDATE chat_messages SET status = 'removed' WHERE id = $1", [message.id]);
+          await logModeration(ctx, row.id, user.id, text, 'llm-recheck', later.category);
+          await ctx.hub.broadcast(row.id, { type: 'chat_removed', matchId: row.id, id: message.id });
+        })().catch(() => {});
+      }, 2000);
+    }
+    return reply.code(201).send({ message });
+  });
+
+  app.get<{ Params: { id: string } }>('/api/matches/:id/chat', async (req) => {
+    const row = await requireMatch(ctx, req.params.id);
+    const q = parse(
+      z.object({
+        before: z.string().datetime({ offset: true }).optional().catch(undefined),
+        limit: z.coerce.number().int().min(1).max(100).catch(50).default(50),
+      }),
+      req.query,
+    );
+    const rows = await ctx.db.query<{ id: string; text: string; created_at: Date; user_id: string; name: string; is_bot: boolean }>(
+      `SELECT c.id, c.text, c.created_at, u.id AS user_id, u.name, u.is_bot
+         FROM chat_messages c JOIN users u ON u.id = c.user_id
+        WHERE c.match_id = $1 AND c.status = 'published' AND ($2::timestamptz IS NULL OR c.created_at < $2)
+        ORDER BY c.created_at DESC LIMIT $3`,
+      [row.id, q.before ?? null, q.limit],
+    );
+    const messages: ChatMessage[] = rows.reverse().map((r) => ({
+      id: r.id,
+      matchId: row.id,
+      text: r.text,
+      user: { id: r.user_id, name: r.name, isBot: r.is_bot },
+      createdAt: new Date(r.created_at).toISOString(),
+    }));
+    return { messages };
+  });
+}

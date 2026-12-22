@@ -1,0 +1,217 @@
+/**
+ * LLM gateway: one function, many providers, never trusted, never blocking.
+ *
+ *   Groq (fast, OpenAI-compatible)  ->  Gemini  ->  null (caller uses a template)
+ *
+ * - Every call has a hard timeout (AbortController).
+ * - Per-provider circuit breaker: 3 consecutive failures -> skip it for 30 s.
+ * - Per-purpose budget (requests/minute) so cheap features (commentary) can never
+ *   starve important ones (Ask, moderation) of the free-tier quota.
+ * - Every call is recorded in ai_calls (provider, latency, ok) for /status.
+ */
+import type { Config } from '../config';
+import type { Db } from '../db';
+
+export type Purpose = 'ask' | 'moderation' | 'summary' | 'commentary' | 'intent';
+export type Tier = 'fast' | 'smart' | 'guard';
+
+export interface CompleteRequest {
+  purpose: Purpose;
+  tier: Tier;
+  system: string;
+  user: string;
+  json?: boolean;
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs: number;
+}
+
+export interface CompleteResult {
+  text: string;
+  provider: 'groq' | 'gemini';
+  model: string;
+  latencyMs: number;
+}
+
+/** Requests per minute allowed per purpose (per instance). Ask > moderation > summary > commentary. */
+const BUDGET_PER_MIN: Record<Purpose, number> = { ask: 20, intent: 10, moderation: 20, summary: 4, commentary: 6 };
+
+interface Breaker {
+  failures: number;
+  openUntil: number;
+}
+
+export class AiGateway {
+  private breakers: Record<'groq' | 'gemini', Breaker> = {
+    groq: { failures: 0, openUntil: 0 },
+    gemini: { failures: 0, openUntil: 0 },
+  };
+  private window = new Map<Purpose, number[]>();
+  stats = { calls: 0, ok: 0, failed: 0, skippedBudget: 0, byProvider: { groq: 0, gemini: 0 } as Record<string, number> };
+
+  constructor(
+    private config: Config,
+    private db: Db | null,
+    private fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  get enabled(): boolean {
+    return !!(this.config.groqApiKey || this.config.geminiApiKey);
+  }
+
+  private takeBudget(purpose: Purpose): boolean {
+    const now = Date.now();
+    const w = (this.window.get(purpose) ?? []).filter((t) => t > now - 60_000);
+    if (w.length >= BUDGET_PER_MIN[purpose]) {
+      this.window.set(purpose, w);
+      return false;
+    }
+    w.push(now);
+    this.window.set(purpose, w);
+    return true;
+  }
+
+  /** Returns null when no provider is available, over budget, or every provider failed. */
+  async complete(req: CompleteRequest): Promise<CompleteResult | null> {
+    if (!this.enabled) return null;
+    if (!this.takeBudget(req.purpose)) {
+      this.stats.skippedBudget += 1;
+      return null;
+    }
+    const providers: Array<'groq' | 'gemini'> = [];
+    if (this.config.groqApiKey) providers.push('groq');
+    if (this.config.geminiApiKey) providers.push('gemini');
+
+    for (const p of providers) {
+      const br = this.breakers[p];
+      if (br.openUntil > Date.now()) continue;
+      const started = Date.now();
+      const model = this.modelFor(p, req.tier);
+      try {
+        this.stats.calls += 1;
+        const text = p === 'groq' ? await this.callGroq(model, req) : await this.callGemini(model, req);
+        br.failures = 0;
+        this.stats.ok += 1;
+        this.stats.byProvider[p] = (this.stats.byProvider[p] ?? 0) + 1;
+        const latencyMs = Date.now() - started;
+        this.record(req.purpose, p, model, latencyMs, true);
+        return { text, provider: p, model, latencyMs };
+      } catch {
+        br.failures += 1;
+        if (br.failures >= 3) br.openUntil = Date.now() + 30_000;
+        this.stats.failed += 1;
+        this.record(req.purpose, p, model, Date.now() - started, false);
+      }
+    }
+    return null;
+  }
+
+  private modelFor(p: 'groq' | 'gemini', tier: Tier): string {
+    if (p === 'gemini') return this.config.geminiModel;
+    if (tier === 'guard') return this.config.groqModelGuard ?? this.config.groqModelFast;
+    return tier === 'smart' ? this.config.groqModelSmart : this.config.groqModelFast;
+  }
+
+  private async callGroq(model: string, req: CompleteRequest): Promise<string> {
+    const res = await this.timed(req.timeoutMs, (signal) =>
+      this.fetchImpl('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        signal,
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${this.config.groqApiKey}` },
+        body: JSON.stringify({
+          model,
+          temperature: req.temperature ?? 0.4,
+          max_tokens: req.maxTokens ?? 300,
+          ...(req.json ? { response_format: { type: 'json_object' } } : {}),
+          messages: [
+            { role: 'system', content: req.system },
+            { role: 'user', content: req.user },
+          ],
+        }),
+      }),
+    );
+    if (!res.ok) throw new Error(`groq ${res.status}`);
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const text = data.choices?.[0]?.message?.content;
+    if (!text) throw new Error('groq empty');
+    return text.trim();
+  }
+
+  private async callGemini(model: string, req: CompleteRequest): Promise<string> {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const res = await this.timed(req.timeoutMs, (signal) =>
+      this.fetchImpl(url, {
+        method: 'POST',
+        signal,
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': this.config.geminiApiKey! },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: req.system }] },
+          contents: [{ role: 'user', parts: [{ text: req.user }] }],
+          generationConfig: {
+            temperature: req.temperature ?? 0.4,
+            maxOutputTokens: req.maxTokens ?? 300,
+            ...(req.json ? { responseMimeType: 'application/json' } : {}),
+          },
+        }),
+      }),
+    );
+    if (!res.ok) throw new Error(`gemini ${res.status}`);
+    const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+    const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('');
+    if (!text) throw new Error('gemini empty');
+    return text.trim();
+  }
+
+  private async timed(ms: number, fn: (signal: AbortSignal) => Promise<Response>): Promise<Response> {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), ms);
+    try {
+      return await fn(ctrl.signal);
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  private record(purpose: Purpose, provider: string, model: string, latencyMs: number, ok: boolean, guard?: string): void {
+    if (!this.db) return;
+    void this.db
+      .query('INSERT INTO ai_calls (purpose, provider, model, latency_ms, ok, guard_result) VALUES ($1,$2,$3,$4,$5,$6)', [
+        purpose,
+        provider,
+        model,
+        latencyMs,
+        ok,
+        guard ?? null,
+      ])
+      .catch(() => {});
+  }
+
+  /** Record the outcome of the grounding guard for an AI text (for /status and evals). */
+  recordGuard(purpose: Purpose, passed: boolean): void {
+    this.record(purpose, 'guard', 'groundingGuard', 0, passed, passed ? 'pass' : 'fail');
+  }
+
+  status() {
+    return {
+      enabled: this.enabled,
+      providers: { groq: !!this.config.groqApiKey, gemini: !!this.config.geminiApiKey },
+      breakers: {
+        groq: this.breakers.groq.openUntil > Date.now() ? 'open' : 'closed',
+        gemini: this.breakers.gemini.openUntil > Date.now() ? 'open' : 'closed',
+      },
+      stats: this.stats,
+    };
+  }
+}
+
+/** Extract the first JSON object from an LLM reply (models sometimes wrap it in prose/fences). */
+export function parseJsonReply<T>(text: string): T | null {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(text.slice(start, end + 1)) as T;
+  } catch {
+    return null;
+  }
+}

@@ -37,6 +37,7 @@ export function systemRoutes(app: FastifyInstance, ctx: AppContext): void {
     instances: ctx.hub.instancesSeen(),
     hub: ctx.hub.stats,
     simulators: [...ctx.sims.values()].map((s) => s.status()),
+    ai: ctx.ai.status(),
     memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
   }));
 }
