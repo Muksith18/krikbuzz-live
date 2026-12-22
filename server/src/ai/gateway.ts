@@ -46,7 +46,7 @@ class ProviderError extends Error {
 }
 
 /** Requests per minute allowed per purpose (per instance). Ask > moderation > summary > commentary. */
-const BUDGET_PER_MIN: Record<Purpose, number> = { ask: 20, intent: 10, moderation: 20, summary: 4, commentary: 6 };
+const BUDGET_PER_MIN: Record<Purpose, number> = { ask: 20, intent: 10, moderation: 40, summary: 4, commentary: 6 };
 
 interface Breaker {
   failures: number;
@@ -152,7 +152,7 @@ export class AiGateway {
     if (!res.ok) throw new ProviderError(`groq ${res.status}`, res.status);
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
     const text = data.choices?.[0]?.message?.content;
-    if (!text) throw new Error('groq empty');
+    if (!text) throw new ProviderError('groq empty', 422);
     return text.trim();
   }
 
@@ -180,9 +180,11 @@ export class AiGateway {
       candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string }> } }>;
     };
     // A content-safety refusal is an answer ("this is unsafe"), not an outage.
-    if (data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason === 'SAFETY') return SAFETY_BLOCKED;
+    const finish = data.candidates?.[0]?.finishReason ?? '';
+    if (data.promptFeedback?.blockReason || ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'].includes(finish)) return SAFETY_BLOCKED;
     const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('');
-    if (!text) throw new Error('gemini empty');
+    // An empty reply is content-related, not an outage: status 422 never trips the breaker.
+    if (!text) throw new ProviderError('gemini empty', 422);
     return text.trim();
   }
 

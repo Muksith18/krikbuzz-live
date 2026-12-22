@@ -16,7 +16,7 @@ import { chatSchema, type ChatMessage } from '@krikbuzz/shared';
 import type { AppContext } from '../context';
 import { checkBlocklist } from '../chat/blocklist';
 import { moderateWithLlm } from '../chat/moderation';
-import { HttpError, parse, rateLimit, requireUser, type AuthedUser } from '../http';
+import { HttpError, clientIp, parse, rateLimit, requireUser, type AuthedUser } from '../http';
 import { protectedEmails } from '../users/seed';
 import { requireMatch } from './matches';
 
@@ -29,13 +29,19 @@ async function logModeration(ctx: AppContext, matchId: string, userId: string, t
     .catch(() => {});
 }
 
-/** Log a block; after 5 blocks in 10 minutes the sender is muted for 10 minutes. */
-async function onBlocked(ctx: AppContext, matchId: string, user: AuthedUser, text: string, stage: string, reason: string) {
+/**
+ * Log a block; after 5 blocks in 10 minutes the sender is muted for 10 minutes.
+ * Publicly shared test accounts are muted per (account, IP) so one abuser can't
+ * lock every grader out of the shared login.
+ */
+async function onBlocked(ctx: AppContext, matchId: string, user: AuthedUser, text: string, stage: string, reason: string, ip: string) {
   await logModeration(ctx, matchId, user.id, text, stage, reason);
-  const strike = await ctx.bus.rateReserve(`rl:blocks:${user.id}`, `${Date.now()}-${Math.random()}`, 5, 10 * 60_000);
-  if (!strike.ok && !protectedEmails(ctx.config).includes(user.email)) {
-    await ctx.db.query("UPDATE users SET muted_until = now() + interval '10 minutes' WHERE id = $1", [user.id]);
-  }
+  const shared = protectedEmails(ctx.config).includes(user.email);
+  const strikeKey = shared ? `rl:blocks:${user.id}:${ip}` : `rl:blocks:${user.id}`;
+  const strike = await ctx.bus.rateReserve(strikeKey, `${Date.now()}-${Math.random()}`, 5, 10 * 60_000);
+  if (strike.ok) return;
+  if (shared) await ctx.bus.set(`mute:${user.id}:${ip}`, '1', 10 * 60_000);
+  else await ctx.db.query("UPDATE users SET muted_until = now() + interval '10 minutes' WHERE id = $1", [user.id]);
 }
 
 /** Store + broadcast a chat message (also used by the demo bots). */
@@ -65,12 +71,17 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
     }
     const { text } = parse(chatSchema, req.body);
 
-    // Generous overall attempt cap (incl. blocked attempts) so nobody can flood moderation.
-    await rateLimit(ctx, `chat-attempt:${user.id}`, 20, 60_000, 'Too many chat attempts; wait a minute');
+    // Shared test accounts get an account+IP cooldown instead of an account-wide mute.
+    if (await ctx.bus.get(`mute:${user.id}:${clientIp(req)}`)) {
+      throw new HttpError(403, 'MUTED', 'You are muted for a few minutes after repeated blocked messages');
+    }
+    // Overall attempt caps (incl. blocked attempts), well below the shared moderation budget.
+    await rateLimit(ctx, `chat-attempt:${user.id}`, 10, 60_000, 'Too many chat attempts; wait a minute');
+    await rateLimit(ctx, `chat-attempt-ip:${clientIp(req)}`, 30, 60_000, 'Too many chat attempts from this network; wait a minute');
 
     const local = checkBlocklist(text);
     if (local.blocked) {
-      await onBlocked(ctx, row.id, user, text, 'blocklist', local.reason ?? 'blocked');
+      await onBlocked(ctx, row.id, user, text, 'blocklist', local.reason ?? 'blocked', clientIp(req));
       throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
     }
 
@@ -79,12 +90,13 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
     const verdict = await moderateWithLlm(ctx.ai, text, 800);
     if (verdict.verdict === 'block') {
       // The slot stays used: LLM-blocked spam must cost the sender, not the shared AI budget.
-      await onBlocked(ctx, row.id, user, text, 'llm', verdict.category);
+      await onBlocked(ctx, row.id, user, text, 'llm', verdict.category, clientIp(req));
       throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
     }
 
     const message = await publishChat(ctx, row.id, user, text);
 
+    const ip = clientIp(req);
     if (verdict.verdict === 'unavailable' && ctx.ai.enabled) {
       // Fail-open path: re-check with a relaxed timeout; retract if it turns out abusive.
       setTimeout(() => {
@@ -92,7 +104,7 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
           const later = await moderateWithLlm(ctx.ai, text, 5000);
           if (later.verdict !== 'block') return;
           await ctx.db.query("UPDATE chat_messages SET status = 'removed' WHERE id = $1", [message.id]);
-          await logModeration(ctx, row.id, user.id, text, 'llm-recheck', later.category);
+          await onBlocked(ctx, row.id, user, text, 'llm-recheck', later.category, ip);
           await ctx.hub.broadcast(row.id, { type: 'chat_removed', matchId: row.id, id: message.id });
         })().catch(() => {});
       }, 2000);

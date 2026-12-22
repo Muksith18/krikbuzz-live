@@ -23,7 +23,7 @@ export function normalise(text: string): string {
     .normalize('NFKD') // decompose first (fullwidth/compatibility forms -> ASCII), then lower-case
     .toLowerCase()
     .replace(/[\p{M}\p{Cf}]/gu, '') // combining marks, zero-width and other format characters
-    .replace(/[\u0400-\u04ff\u0370-\u03ff]/g, (c) => CONFUSABLES[c] ?? c)
+    .replace(/[^\x00-\x7f]/gu, (c) => CONFUSABLES[c] ?? c)
     .replace(/(\p{L}|\d)[.\-_*]+(?=\p{L}|\d)/gu, '$1') // i.d.i.o.t -> idiot
     .replace(/[013457@$!]/g, (c) => LEET[c] ?? c)
     .replace(/\s+/g, ' ')

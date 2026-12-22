@@ -108,18 +108,37 @@ describe('contract: live feed (M2)', () => {
 
 describe('contract: realtime (M3)', () => {
   it('50 clients each get every new ball within 1 s', async () => {
+    // Correct for clock skew between this machine and the server (NTP-style, best of 5).
+    let offset = 0;
+    let bestRtt = Infinity;
+    for (let i = 0; i < 5; i++) {
+      const t0 = Date.now();
+      const r = await call('GET', '/api/time');
+      const t1 = Date.now();
+      if (r.status === 200 && t1 - t0 < bestRtt) {
+        bestRtt = t1 - t0;
+        offset = r.body.now - (t0 + t1) / 2;
+      }
+    }
     const clients = Array.from({ length: 50 }, () => ws('/ws?matchId=demo'));
     clients.forEach((c) => sockets.push(c.sock));
     await Promise.all(clients.map((c) => c.open));
     await Promise.all(clients.map((c) => c.until(() => c.balls().length >= 3, 20_000)));
     const target = clients[0].balls()[1].seq;
+    const latencies: number[] = [];
     for (const c of clients) {
       const b = c.balls().find((x) => x.seq === target);
       expect(b, 'every client got the ball').toBeTruthy();
-      expect(b._rx - b.ts).toBeLessThan(1000 + 250); // allow small clock skew between runner and server
+      const latency = b._rx + offset - b.ts; // server publish -> client receive, skew-corrected
+      latencies.push(latency);
+      expect(latency).toBeLessThan(1000);
       const seqs = c.balls().map((x) => x.seq);
       for (let i = 1; i < seqs.length; i++) expect(seqs[i]).toBe(seqs[i - 1] + 1);
     }
+    latencies.sort((a, b) => a - b);
+    console.log(
+      `fan-out latency over 50 clients: p50 ${Math.round(latencies[24])} ms, p99 ${Math.round(latencies[49])} ms (clock offset ${Math.round(offset)} ms, rtt ${bestRtt} ms)`,
+    );
   }, 60_000);
 
   it('reconnect with ?since gets every missed ball in order, then live', async () => {

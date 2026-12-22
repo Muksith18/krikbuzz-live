@@ -16,6 +16,9 @@ export function systemRoutes(app: FastifyInstance, ctx: AppContext): void {
   // Contract: exactly {"status":"ok"}. Nothing else, ever.
   app.get('/api/health', async () => ({ status: 'ok' }));
 
+  // Server clock, so load tests can correct for client clock skew when measuring latency.
+  app.get('/api/time', async () => ({ now: Date.now() }));
+
   // Readiness for the load balancer: process responsive + DB reachable.
   // Redis being down is a DEGRADED state (reported on /api/status), not unready,
   // so a Redis blip never takes the whole site offline.
