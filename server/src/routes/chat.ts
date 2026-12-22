@@ -16,7 +16,8 @@ import { chatSchema, type ChatMessage } from '@krikbuzz/shared';
 import type { AppContext } from '../context';
 import { checkBlocklist } from '../chat/blocklist';
 import { moderateWithLlm } from '../chat/moderation';
-import { HttpError, parse, rateLimit, requireUser } from '../http';
+import { HttpError, parse, rateLimit, requireUser, type AuthedUser } from '../http';
+import { protectedEmails } from '../users/seed';
 import { requireMatch } from './matches';
 
 export const CHAT_LIMIT = 5;
@@ -26,6 +27,15 @@ async function logModeration(ctx: AppContext, matchId: string, userId: string, t
   await ctx.db
     .query('INSERT INTO moderation_log (match_id, user_id, text, stage, reason) VALUES ($1,$2,$3,$4,$5)', [matchId, userId, text, stage, reason])
     .catch(() => {});
+}
+
+/** Log a block; after 5 blocks in 10 minutes the sender is muted for 10 minutes. */
+async function onBlocked(ctx: AppContext, matchId: string, user: AuthedUser, text: string, stage: string, reason: string) {
+  await logModeration(ctx, matchId, user.id, text, stage, reason);
+  const strike = await ctx.bus.rateReserve(`rl:blocks:${user.id}`, `${Date.now()}-${Math.random()}`, 5, 10 * 60_000);
+  if (!strike.ok && !protectedEmails(ctx.config).includes(user.email)) {
+    await ctx.db.query("UPDATE users SET muted_until = now() + interval '10 minutes' WHERE id = $1", [user.id]);
+  }
 }
 
 /** Store + broadcast a chat message (also used by the demo bots). */
@@ -55,18 +65,21 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
     }
     const { text } = parse(chatSchema, req.body);
 
+    // Generous overall attempt cap (incl. blocked attempts) so nobody can flood moderation.
+    await rateLimit(ctx, `chat-attempt:${user.id}`, 20, 60_000, 'Too many chat attempts; wait a minute');
+
     const local = checkBlocklist(text);
     if (local.blocked) {
-      await logModeration(ctx, row.id, user.id, text, 'blocklist', local.reason ?? 'blocked');
+      await onBlocked(ctx, row.id, user, text, 'blocklist', local.reason ?? 'blocked');
       throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
     }
 
-    const slot = await rateLimit(ctx, `chat:${user.id}`, CHAT_LIMIT, CHAT_WINDOW_MS, 'Slow down: at most 5 messages every 10 seconds');
+    await rateLimit(ctx, `chat:${user.id}`, CHAT_LIMIT, CHAT_WINDOW_MS, 'Slow down: at most 5 messages every 10 seconds');
 
     const verdict = await moderateWithLlm(ctx.ai, text, 800);
     if (verdict.verdict === 'block') {
-      await ctx.bus.rateRelease(`rl:chat:${user.id}`, slot);
-      await logModeration(ctx, row.id, user.id, text, 'llm', verdict.category);
+      // The slot stays used: LLM-blocked spam must cost the sender, not the shared AI budget.
+      await onBlocked(ctx, row.id, user, text, 'llm', verdict.category);
       throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
     }
 

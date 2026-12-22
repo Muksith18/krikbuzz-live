@@ -33,6 +33,18 @@ export interface CompleteResult {
   latencyMs: number;
 }
 
+/** Returned as `text` when the provider's safety filter refused the content. */
+export const SAFETY_BLOCKED = '__SAFETY_BLOCKED__';
+
+class ProviderError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+
 /** Requests per minute allowed per purpose (per instance). Ask > moderation > summary > commentary. */
 const BUDGET_PER_MIN: Record<Purpose, number> = { ask: 20, intent: 10, moderation: 20, summary: 4, commentary: 6 };
 
@@ -90,15 +102,22 @@ export class AiGateway {
       try {
         this.stats.calls += 1;
         const text = p === 'groq' ? await this.callGroq(model, req) : await this.callGemini(model, req);
+        // Only moderation understands a safety refusal; for anything else it means "no answer".
+        if (text === SAFETY_BLOCKED && req.purpose !== 'moderation') return null;
         br.failures = 0;
         this.stats.ok += 1;
         this.stats.byProvider[p] = (this.stats.byProvider[p] ?? 0) + 1;
         const latencyMs = Date.now() - started;
         this.record(req.purpose, p, model, latencyMs, true);
         return { text, provider: p, model, latencyMs };
-      } catch {
-        br.failures += 1;
-        if (br.failures >= 3) br.openUntil = Date.now() + 30_000;
+      } catch (err) {
+        // Only outages trip the breaker (network, timeout, 429, 5xx). A 4xx caused by
+        // one request's content must not let a user switch the provider off for everyone.
+        const status = err instanceof ProviderError ? err.status : 0;
+        if (status === 0 || status === 429 || status >= 500) {
+          br.failures += 1;
+          if (br.failures >= 3) br.openUntil = Date.now() + 30_000;
+        }
         this.stats.failed += 1;
         this.record(req.purpose, p, model, Date.now() - started, false);
       }
@@ -130,7 +149,7 @@ export class AiGateway {
         }),
       }),
     );
-    if (!res.ok) throw new Error(`groq ${res.status}`);
+    if (!res.ok) throw new ProviderError(`groq ${res.status}`, res.status);
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
     const text = data.choices?.[0]?.message?.content;
     if (!text) throw new Error('groq empty');
@@ -155,8 +174,13 @@ export class AiGateway {
         }),
       }),
     );
-    if (!res.ok) throw new Error(`gemini ${res.status}`);
-    const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+    if (!res.ok) throw new ProviderError(`gemini ${res.status}`, res.status);
+    const data = (await res.json()) as {
+      promptFeedback?: { blockReason?: string };
+      candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    // A content-safety refusal is an answer ("this is unsafe"), not an outage.
+    if (data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason === 'SAFETY') return SAFETY_BLOCKED;
     const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('');
     if (!text) throw new Error('gemini empty');
     return text.trim();

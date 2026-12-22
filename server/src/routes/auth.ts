@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
+import { checkBlocklist } from '../chat/blocklist';
 import type { FastifyInstance } from 'fastify';
 import { loginSchema, signupSchema } from '@krikbuzz/shared';
 import type { AppContext } from '../context';
@@ -10,7 +11,13 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.post('/api/auth/signup', async (req, reply) => {
     await rateLimit(ctx, `signup:${clientIp(req)}`, 1000, 10 * 60_000, 'Too many signups from this address');
     const body = parse(signupSchema, req.body);
-    const name = body.name || body.email.split('@')[0];
+    // Display names are public (chat, leaderboard): strip invisible characters, moderate them,
+    // and never default to the email's local part (that would leak PII).
+    const cleaned = (body.name ?? '').replace(/[\p{C}]/gu, '').trim();
+    if (cleaned && checkBlocklist(cleaned).blocked) {
+      throw new HttpError(400, 'NAME_NOT_ALLOWED', 'Please choose a different display name');
+    }
+    const name = cleaned || `Fan-${randomInt(1000, 10000)}`;
     const id = randomUUID();
     try {
       // role is NOT read from the body: every signup is a fan. Admins are seeded.

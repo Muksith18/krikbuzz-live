@@ -12,11 +12,18 @@
 
 const LEET: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', $: 's', '!': 'i' };
 
+/** Cyrillic/Greek look-alikes commonly used to dodge filters ("іdіot" with Cyrillic і). */
+const CONFUSABLES: Record<string, string> = {
+  а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', ԁ: 'd', ӏ: 'l', к: 'k', м: 'm', т: 't', н: 'h',
+  α: 'a', ο: 'o', ι: 'i', ν: 'v', τ: 't', κ: 'k', ρ: 'p', ε: 'e',
+};
+
 export function normalise(text: string): string {
   return text
+    .normalize('NFKD') // decompose first (fullwidth/compatibility forms -> ASCII), then lower-case
     .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\p{M}\p{Cf}]/gu, '') // combining marks, zero-width and other format characters
+    .replace(/[\u0400-\u04ff\u0370-\u03ff]/g, (c) => CONFUSABLES[c] ?? c)
     .replace(/(\p{L}|\d)[.\-_*]+(?=\p{L}|\d)/gu, '$1') // i.d.i.o.t -> idiot
     .replace(/[013457@$!]/g, (c) => LEET[c] ?? c)
     .replace(/\s+/g, ' ')

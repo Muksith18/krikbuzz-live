@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm -r typecheck
+      - name: Unit + integration tests (PGlite + in-memory bus)
+        run: pnpm test
+      - name: Build
+        run: pnpm build
+
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The real production topology: Caddy + 2 app replicas + Postgres + Redis.
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Write CI env (throwaway secrets)
+        run: |
+          sudo mkdir -p /opt/krikbuzz /tmp/kbdata
+          {
+            echo "POSTGRES_PASSWORD=ci-postgres-password-123"
+            echo "ORIGIN_VERIFY=ci-origin-verify-secret-123456"
+            echo "JWT_SECRET=$(openssl rand -hex 32)"
+            echo "SIM_SEED_SECRET=$(openssl rand -hex 16)"
+            echo "ADMIN_EMAIL=admin@krikbuzz.test"
+            echo "ADMIN_PASSWORD=ci-admin-password"
+            echo "FAN_PASSWORD=ci-fan-password-1"
+            echo "NODE_ENV=production"
+          } | sudo tee /opt/krikbuzz/app.env > /dev/null
+      - name: Start stack
+        env:
+          DATA_DIR: /tmp/kbdata
+        run: |
+          docker compose -f infra/docker-compose.yml --env-file /opt/krikbuzz/app.env up -d --build
+          for i in $(seq 1 60); do
+            curl -sf -H "X-Origin-Verify: ci-origin-verify-secret-123456" http://localhost/api/health && break
+            sleep 2
+          done
+      - name: Contract + cross-instance tests against the stack
+        env:
+          TARGET_URL: http://localhost
+          ORIGIN_VERIFY: ci-origin-verify-secret-123456
+          ADMIN_PASSWORD: ci-admin-password
+          FAN_PASSWORD: ci-fan-password-1
+        run: pnpm test:contract
+      - name: Failover (kill -9 the simulator leader, gap must stay < 3 s)
+        env:
+          TARGET_URL: http://localhost
+          ORIGIN_VERIFY: ci-origin-verify-secret-123456
+        run: pnpm tsx tests/load/failover.ts
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f infra/docker-compose.yml --env-file /opt/krikbuzz/app.env logs --tail 200

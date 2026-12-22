@@ -4,7 +4,7 @@
  * Returns 'unavailable' on timeout/no provider; the caller then FAILS OPEN
  * (publishes, because the blocklist already passed) and re-checks later.
  */
-import { AiGateway, parseJsonReply } from '../ai/gateway';
+import { AiGateway, parseJsonReply, SAFETY_BLOCKED } from '../ai/gateway';
 
 export type Verdict = { verdict: 'allow' } | { verdict: 'block'; category: string } | { verdict: 'unavailable' };
 
@@ -26,13 +26,16 @@ export async function moderateWithLlm(ai: AiGateway, text: string, timeoutMs = 8
     purpose: 'moderation',
     tier: 'guard',
     system: POLICY,
-    user: `Message: """${text.replace(/"""/g, '"')}"""`,
+    // JSON-encoded so the message can't break out of its delimiter.
+    user: `Message (JSON string): ${JSON.stringify(text)}`,
     json: true,
     maxTokens: 40,
     temperature: 0,
     timeoutMs,
   });
   if (!r) return { verdict: 'unavailable' };
+  // The provider's own safety filter refused the message: treat as a block, never as "allow".
+  if (r.text === SAFETY_BLOCKED) return { verdict: 'block', category: 'provider-safety' };
   // Llama Guard style answers ("safe" / "unsafe\nS10") are accepted too.
   const lower = r.text.toLowerCase();
   if (lower.startsWith('unsafe')) return { verdict: 'block', category: 'unsafe' };

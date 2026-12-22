@@ -174,7 +174,7 @@ Resources:
     Type: AWS::CloudFront::CachePolicy
     Properties:
       CachePolicyConfig:
-        Name: krikbuzz-api-no-cache
+        Name: !Sub '${AWS::StackName}-api-no-cache'
         MinTTL: 0
         DefaultTTL: 0
         MaxTTL: 1

@@ -53,7 +53,7 @@ describe('M1 auth and roles', () => {
   it('name is optional; duplicate email is 409; bad body is 400', async () => {
     const r = await api(s.base, 'POST', '/api/auth/signup', { email: 'noname@example.com', password: 'password123' });
     expect(r.status).toBe(201);
-    expect(r.body.user.name).toBe('noname');
+    expect(r.body.user.name).toMatch(/^Fan-\d{4}$/); // never the email's local part (PII)
     expect((await api(s.base, 'POST', '/api/auth/signup', { email: 'noname@example.com', password: 'password123' })).status).toBe(409);
     const bad = await api(s.base, 'POST', '/api/auth/signup', { email: 'x', password: '1' });
     expect(bad.status).toBe(400);
