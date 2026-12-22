@@ -1,5 +1,5 @@
 /** Shared HTTP helpers: the one error shape, client IP, auth guards, rate limits. */
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, type ZodType } from 'zod';
 import type { PublicUser } from '@krikbuzz/shared';
@@ -43,14 +43,29 @@ export function errorBody(err: unknown): { status: number; body: { error: string
  * The real client IP. Behind CloudFront every request comes from a CloudFront
  * address, so per-IP limits must use CloudFront-Viewer-Address ("ip:port").
  */
-export function clientIp(req: FastifyRequest): string {
-  // CloudFront sets this header itself (a viewer cannot forge it), and Caddy only
-  // accepts requests carrying CloudFront's secret X-Origin-Verify header, so in
-  // production every request reaching us came through CloudFront.
+export function clientIp(req: FastifyRequest, originVerify: string | null = currentOriginVerify): string {
+  // CloudFront-Viewer-Address is set by CloudFront itself. We only trust it when the
+  // request also carries CloudFront's secret X-Origin-Verify header (constant-time
+  // compare), i.e. it provably came through our distribution.
   const viewer = req.headers['cloudfront-viewer-address'];
-  if (typeof viewer === 'string' && viewer.includes(':')) return viewer.slice(0, viewer.lastIndexOf(':'));
+  if (typeof viewer === 'string' && viewer.includes(':') && originVerify && safeEqual(req.headers['x-origin-verify'], originVerify)) {
+    return viewer.slice(0, viewer.lastIndexOf(':'));
+  }
   // Never trust a client-supplied X-Forwarded-For for rate limiting: use the socket peer.
   return req.socket.remoteAddress ?? req.ip;
+}
+
+let currentOriginVerify: string | null = null;
+/** Called once at startup with config.originVerify. */
+export function setOriginVerify(secret: string | null): void {
+  currentOriginVerify = secret;
+}
+
+function safeEqual(given: unknown, expected: string): boolean {
+  if (typeof given !== 'string') return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 export interface AuthedUser extends PublicUser {

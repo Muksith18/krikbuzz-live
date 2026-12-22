@@ -15,7 +15,7 @@ import type { Config } from './config';
 import type { AppContext } from './context';
 import { migrate, type Db } from './db';
 import { TokenService } from './auth/tokens';
-import { errorBody, userFromToken } from './http';
+import { errorBody, setOriginVerify, userFromToken } from './http';
 import { seedMatches, SEED_MATCHES } from './matches/repo';
 import { Hub } from './realtime/hub';
 import { Simulator } from './sim/simulator';
@@ -34,6 +34,7 @@ export interface BuiltApp {
 }
 
 export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?: boolean } = {}): Promise<BuiltApp> {
+  setOriginVerify(config.originVerify);
   await migrate(db);
   await seedMatches(db);
   await seedUsers(db, config);

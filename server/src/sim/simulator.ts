@@ -305,8 +305,10 @@ export class Simulator {
         this.pausedUntil = Date.now() + cmd.pauseMs;
         break;
       case 'resume':
+        // No-op unless actually paused; resume keeps the normal cadence (no burst).
+        if (this.pausedUntil <= Date.now()) break;
         this.pausedUntil = 0;
-        this.nextDue = Date.now();
+        this.nextDue = Math.max(Date.now(), this.lastBallAt + this.intervalMs);
         this.schedule();
         break;
       case 'speed':

@@ -26,6 +26,8 @@ export interface Config {
   vapidPrivateKey: string | null;
   vapidSubject: string;
   webDist: string | null;
+  /** Secret CloudFront adds to every origin request; proves a request came through CloudFront. */
+  originVerify: string | null;
   botsEnabled: boolean;
 }
 
@@ -34,7 +36,9 @@ const opt = (v: string | undefined) => (v && v.trim() ? v.trim() : null);
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const isProd = env.NODE_ENV === 'production';
   const jwtSecret = opt(env.JWT_SECRET) ?? (isProd ? '' : 'dev-only-jwt-secret-dev-only-jwt-secret');
-  if (isProd && jwtSecret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters in production');
+  if (isProd && (jwtSecret.length < 32 || /^(change-me|dev-only)/.test(jwtSecret))) {
+    throw new Error('JWT_SECRET must be a random value of at least 32 characters in production');
+  }
   // Fail closed in production: no built-in default secrets or passwords.
   if (isProd) {
     for (const key of ['SIM_SEED_SECRET', 'ADMIN_PASSWORD', 'FAN_PASSWORD'] as const) {
@@ -66,6 +70,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     vapidPrivateKey: opt(env.VAPID_PRIVATE_KEY),
     vapidSubject: opt(env.VAPID_SUBJECT) ?? 'mailto:admin@krikbuzz.test',
     webDist: opt(env.WEB_DIST),
+    originVerify: opt(env.ORIGIN_VERIFY),
     botsEnabled: (env.BOTS_ENABLED ?? 'true') !== 'false',
   };
 }
