@@ -1,0 +1,197 @@
+/**
+ * buildApp(): wires config, DB, Redis/memory bus, the WebSocket hub, the
+ * simulators and every route into one Fastify instance. Used by index.ts
+ * (production) and by the tests (PGlite + MemoryBus).
+ */
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import Fastify, { type FastifyInstance } from 'fastify';
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import fastifyStatic from '@fastify/static';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { Bus } from './bus';
+import type { Config } from './config';
+import type { AppContext } from './context';
+import { migrate, type Db } from './db';
+import { TokenService } from './auth/tokens';
+import { errorBody, userFromToken } from './http';
+import { seedMatches, SEED_MATCHES } from './matches/repo';
+import { Hub } from './realtime/hub';
+import { Simulator } from './sim/simulator';
+import { seedUsers } from './users/seed';
+import { systemRoutes } from './routes/system';
+import { authRoutes } from './routes/auth';
+import { matchRoutes } from './routes/matches';
+import { simulateRoutes } from './routes/simulate';
+
+export interface BuiltApp {
+  app: FastifyInstance;
+  ctx: AppContext;
+  /** start simulators (separate so tests can drive them manually) */
+  startSimulators(): void;
+  shutdown(): Promise<void>;
+}
+
+export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?: boolean } = {}): Promise<BuiltApp> {
+  await migrate(db);
+  await seedMatches(db);
+  await seedUsers(db, config);
+
+  const hub = new Hub(db, bus, config.instanceId);
+  await hub.init(SEED_MATCHES.map((m) => m.id));
+
+  const app = Fastify({
+    logger: opts.logger ? { level: config.env === 'production' ? 'info' : 'debug' } : false,
+    bodyLimit: 16 * 1024,
+    trustProxy: true,
+    // Fastify answers HEAD for every GET route automatically.
+    exposeHeadRoutes: true,
+  });
+
+  const log = (msg: string, extra?: Record<string, unknown>) => app.log.info(extra ?? {}, msg);
+  const sims = new Map<string, Simulator>();
+  for (const m of SEED_MATCHES.filter((x) => x.simulated)) {
+    const sim = new Simulator({
+      db,
+      bus,
+      matchId: m.id,
+      instanceId: config.instanceId,
+      seedSecret: config.simSeedSecret,
+      intervalMs: config.simIntervalMs,
+      log,
+    });
+    await sim.listenForControl();
+    sims.set(m.id, sim);
+  }
+
+  const ctx: AppContext = { config, db, bus, hub, tokens: new TokenService(config.jwtSecret), sims, startedAt: Date.now() };
+
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        connectSrc: ["'self'", 'wss:', 'ws:'],
+        workerSrc: ["'self'"],
+        manifestSrc: ["'self'"],
+        imgSrc: ["'self'", 'data:'],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        scriptSrc: ["'self'"],
+        mediaSrc: ["'self'", 'blob:'],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+    crossOriginEmbedderPolicy: false,
+  });
+  // Bearer-token auth (no cookies) => CORS "*" without credentials is safe.
+  await app.register(cors, { origin: '*', methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] });
+
+  app.addHook('onSend', async (req, reply) => {
+    if (req.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    const { status, body, headers } = errorBody(err);
+    if (status >= 500) req.log.error({ err }, 'unhandled error');
+    for (const [k, v] of Object.entries(headers)) reply.header(k, v);
+    reply.code(status).send(body);
+  });
+
+  systemRoutes(app, ctx);
+  authRoutes(app, ctx);
+  matchRoutes(app, ctx);
+  simulateRoutes(app, ctx);
+
+  // ---- static SPA (production build of /web) ----------------------------------
+  const webDist = config.webDist ?? resolve(process.cwd(), 'web/dist');
+  const hasWeb = existsSync(join(webDist, 'index.html'));
+  if (hasWeb) {
+    await app.register(fastifyStatic, {
+      root: webDist,
+      wildcard: false,
+      setHeaders(res, path) {
+        // Hashed assets are immutable; the HTML shell and service worker must revalidate.
+        if (/[/\\]assets[/\\]/.test(path)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        else res.setHeader('Cache-Control', 'no-cache');
+      },
+    });
+  }
+  app.setNotFoundHandler((req, reply) => {
+    const path = req.url.split('?')[0];
+    if (path.startsWith('/api') || path.startsWith('/ws') || !hasWeb || (req.method !== 'GET' && req.method !== 'HEAD')) {
+      return reply.code(404).send({ error: `Route ${req.method} ${path} not found`, code: 'NOT_FOUND' });
+    }
+    // SPA fallback: client-side routes like /match/demo serve index.html.
+    reply.header('Cache-Control', 'no-cache');
+    return reply.sendFile('index.html');
+  });
+
+  // ---- WebSocket: /ws?matchId=<id>&since=<seq> -----------------------------------
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 4096 });
+  const alive = new WeakMap<WebSocket, boolean>();
+  app.server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.pathname !== '/ws' && url.pathname !== '/ws/') {
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => void onConnection(ws, url));
+  });
+
+  async function onConnection(ws: WebSocket, url: URL): Promise<void> {
+    alive.set(ws, true);
+    ws.on('pong', () => alive.set(ws, true));
+    const matchId = url.searchParams.get('matchId') || url.searchParams.get('match') || 'demo';
+    const sinceRaw = url.searchParams.get('since');
+    const sinceNum = sinceRaw !== null && /^\d+$/.test(sinceRaw.trim()) ? Number(sinceRaw.trim()) : null;
+    const token = url.searchParams.get('token') ?? url.searchParams.get('access_token');
+    // A token is optional; an invalid one just means an anonymous socket.
+    const user = await userFromToken(ctx, token).catch(() => null);
+    ws.on('message', (data) => {
+      // The only client message we understand is {type:"auth", token}; everything else is ignored.
+      try {
+        const msg = JSON.parse(String(data)) as { type?: string };
+        if (msg.type === 'ping') ws.send(JSON.stringify({ type: 'pong', t: Date.now() }));
+      } catch {
+        /* ignore */
+      }
+    });
+    await hub.connect(ws, {
+      matchId,
+      since: sinceNum,
+      ballsOnly: url.searchParams.get('types') === 'ball',
+      userId: user?.id ?? null,
+    });
+  }
+
+  // Protocol-level heartbeat: drop dead connections (no JSON heartbeats on the wire).
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (alive.get(ws) === false) {
+        ws.terminate();
+        continue;
+      }
+      alive.set(ws, false);
+      ws.ping();
+    }
+  }, 25_000);
+  heartbeat.unref();
+
+  return {
+    app,
+    ctx,
+    startSimulators() {
+      if (!config.simEnabled) return;
+      for (const s of sims.values()) s.start();
+    },
+    async shutdown() {
+      clearInterval(heartbeat);
+      for (const s of sims.values()) await s.stop();
+      hub.closeAll();
+      wss.close();
+      await app.close();
+    },
+  };
+}

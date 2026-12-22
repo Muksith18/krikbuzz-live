@@ -1,0 +1,64 @@
+import { randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
+
+/** All configuration comes from environment variables (SSM-backed in production). */
+export interface Config {
+  port: number;
+  env: string;
+  instanceId: string;
+  databaseUrl: string | null;
+  pgliteDir: string | null;
+  redisUrl: string | null;
+  jwtSecret: string;
+  simSeedSecret: string;
+  simEnabled: boolean;
+  simIntervalMs: number;
+  adminEmail: string;
+  adminPassword: string;
+  fanPassword: string;
+  groqApiKey: string | null;
+  geminiApiKey: string | null;
+  groqModelFast: string;
+  groqModelSmart: string;
+  groqModelGuard: string | null;
+  geminiModel: string;
+  vapidPublicKey: string | null;
+  vapidPrivateKey: string | null;
+  vapidSubject: string;
+  webDist: string | null;
+  botsEnabled: boolean;
+}
+
+const opt = (v: string | undefined) => (v && v.trim() ? v.trim() : null);
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const isProd = env.NODE_ENV === 'production';
+  const jwtSecret = opt(env.JWT_SECRET) ?? (isProd ? '' : 'dev-only-jwt-secret-dev-only-jwt-secret');
+  if (isProd && jwtSecret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters in production');
+  return {
+    port: Number(env.PORT ?? 8080),
+    env: env.NODE_ENV ?? 'development',
+    instanceId: opt(env.INSTANCE_ID) ?? `${hostname()}-${randomUUID().slice(0, 6)}`,
+    databaseUrl: opt(env.DATABASE_URL),
+    pgliteDir: opt(env.PGLITE_DIR) ?? (isProd ? null : './.data/pglite'),
+    redisUrl: opt(env.REDIS_URL),
+    jwtSecret,
+    simSeedSecret: opt(env.SIM_SEED_SECRET) ?? 'dev-only-sim-seed',
+    simEnabled: (env.SIM_ENABLED ?? 'true') !== 'false',
+    simIntervalMs: Math.min(2500, Math.max(300, Number(env.SIM_INTERVAL_MS ?? 2200))),
+    adminEmail: (opt(env.ADMIN_EMAIL) ?? 'admin@krikbuzz.test').toLowerCase(),
+    adminPassword: opt(env.ADMIN_PASSWORD) ?? 'admin-dev-password',
+    fanPassword: opt(env.FAN_PASSWORD) ?? 'fan-dev-password',
+    groqApiKey: opt(env.GROQ_API_KEY),
+    geminiApiKey: opt(env.GEMINI_API_KEY),
+    groqModelFast: opt(env.GROQ_MODEL_FAST) ?? 'llama-3.1-8b-instant',
+    groqModelSmart: opt(env.GROQ_MODEL_SMART) ?? 'llama-3.3-70b-versatile',
+    groqModelGuard: opt(env.GROQ_MODEL_GUARD),
+    geminiModel: opt(env.GEMINI_MODEL) ?? 'gemini-2.0-flash-lite',
+    vapidPublicKey: opt(env.VAPID_PUBLIC_KEY),
+    vapidPrivateKey: opt(env.VAPID_PRIVATE_KEY),
+    vapidSubject: opt(env.VAPID_SUBJECT) ?? 'mailto:admin@krikbuzz.test',
+    webDist: opt(env.WEB_DIST),
+    botsEnabled: (env.BOTS_ENABLED ?? 'true') !== 'false',
+  };
+}

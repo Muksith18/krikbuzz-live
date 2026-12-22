@@ -1,0 +1,36 @@
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import type { FastifyInstance } from 'fastify';
+import type { AppContext } from '../context';
+
+const loop = monitorEventLoopDelay({ resolution: 20 });
+loop.enable();
+
+export function systemRoutes(app: FastifyInstance, ctx: AppContext): void {
+  // Contract: exactly {"status":"ok"}. Nothing else, ever.
+  app.get('/api/health', async () => ({ status: 'ok' }));
+
+  // Readiness for the load balancer: process responsive + DB reachable.
+  // Redis being down is a DEGRADED state (reported on /api/status), not unready,
+  // so a Redis blip never takes the whole site offline.
+  app.get('/api/ready', async (_req, reply) => {
+    const lagMs = loop.mean / 1e6;
+    loop.reset();
+    const dbOk = await ctx.db.ping();
+    const ready = dbOk && lagMs < 200;
+    return reply.code(ready ? 200 : 503).send({ ready, db: dbOk, eventLoopLagMs: Math.round(lagMs) });
+  });
+
+  app.get('/api/status', async () => ({
+    status: 'ok',
+    instance: ctx.config.instanceId,
+    uptimeSec: Math.round((Date.now() - ctx.startedAt) / 1000),
+    redis: { kind: ctx.bus.kind, healthy: ctx.bus.healthy() },
+    db: { kind: ctx.db.kind },
+    connections: ctx.hub.connections(),
+    fansByMatch: { demo: ctx.hub.totalFans('demo') },
+    instances: ctx.hub.instancesSeen(),
+    hub: ctx.hub.stats,
+    simulators: [...ctx.sims.values()].map((s) => s.status()),
+    memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
+  }));
+}
