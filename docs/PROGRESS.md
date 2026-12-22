@@ -2,6 +2,11 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-22 (evening, user feedback): push verified on a phone, mobile UI reworked, deployed `60b67c7`
+- Push: the user received a wicket alert on an Android phone. The server sends fine to every subscription (FCM 201). Laptop not receiving: a local Windows/Chrome notification setting (see the README steps).
+- Push fixes: PNG notification icon; white-on-transparent Android badge (it showed as a grey square); `renotify` so each wicket alert pops up; paging through all subscriptions; push stats on `/status`.
+- Mobile UI: app-style bottom tab bar with icons (all 6 sections, thumb-reachable, no horizontal scroll); compact header and scorebug; "caught up" toast only for real reconnects (3+ balls), auto-dismissed after 5 s; SVG mic icon.
+
 ## 2026-12-22 (end of day): quota-safe AI, deployed `ecaca83`
 - **Found:** Groq's free tier is **100 requests per day per model**. Commentary had used up `gpt-oss-20b` within hours, and moderation shared that model.
 - **Fixed:**
