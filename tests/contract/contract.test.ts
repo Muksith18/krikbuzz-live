@@ -170,7 +170,8 @@ describe('contract: predictions & leaderboard (M4)', () => {
     const dup = await call('POST', '/api/matches/smoke/predictions', pick, token);
     expect(dup.status).toBe(409);
     expect(dup.body.code).toBe('ALREADY_PREDICTED');
-    if (m.currentOver > 1 || m.currentInnings === 2) {
+    if (m.currentOver > 1) {
+      // over (currentOver - 1) of the current innings has definitely been bowled
       const locked = await call('POST', '/api/matches/smoke/predictions', { innings: m.currentInnings, over: Math.max(1, m.currentOver - 1), bucket: '0-5' }, token);
       expect(locked.status).toBe(409);
       expect(locked.body.code).toBe('PREDICTION_LOCKED');
