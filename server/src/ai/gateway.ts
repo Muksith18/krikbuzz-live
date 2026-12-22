@@ -67,6 +67,7 @@ export class AiGateway {
   }
   private window = new Map<Purpose, number[]>();
   stats = { calls: 0, ok: 0, failed: 0, skippedBudget: 0, byProvider: { groq: 0, gemini: 0 } as Record<string, number> };
+  lastError: string | null = null;
 
   constructor(
     private config: Config,
@@ -126,6 +127,8 @@ export class AiGateway {
           if (br.failures >= 3) br.openUntil = Date.now() + 30_000;
         }
         this.stats.failed += 1;
+        // Surfaced on /status so a retired model or bad key is visible immediately.
+        this.lastError = `${p}/${model}: ${err instanceof Error ? err.message : 'error'} at ${new Date().toISOString()}`;
         this.record(req.purpose, p, model, Date.now() - started, false);
       }
     }
@@ -147,7 +150,10 @@ export class AiGateway {
         body: JSON.stringify({
           model,
           temperature: req.temperature ?? 0.4,
-          max_tokens: req.maxTokens ?? 300,
+          // gpt-oss models reason before answering: keep it short and hidden, and leave
+          // token headroom for it so the visible answer is never cut off.
+          ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low', include_reasoning: false } : {}),
+          max_tokens: (req.maxTokens ?? 300) + (model.startsWith('openai/gpt-oss') ? 400 : 0),
           ...(req.json ? { response_format: { type: 'json_object' } } : {}),
           messages: [
             { role: 'system', content: req.system },
@@ -175,7 +181,9 @@ export class AiGateway {
           contents: [{ role: 'user', parts: [{ text: req.user }] }],
           generationConfig: {
             temperature: req.temperature ?? 0.4,
-            maxOutputTokens: req.maxTokens ?? 300,
+            maxOutputTokens: (req.maxTokens ?? 300) + 500,
+            // Gemini 3 models think by default (slow); keep it minimal for a fallback.
+            thinkingConfig: { thinkingLevel: 'low' },
             ...(req.json ? { responseMimeType: 'application/json' } : {}),
           },
         }),
@@ -229,6 +237,8 @@ export class AiGateway {
       enabled: this.enabled,
       providers: { groq: !!this.config.groqApiKey, gemini: !!this.config.geminiApiKey },
       openBreakers: [...this.breakers.entries()].filter(([, b]) => b.openUntil > Date.now()).map(([k]) => k),
+      models: { fast: this.config.groqModelFast, smart: this.config.groqModelSmart, gemini: this.config.geminiModel },
+      lastError: this.lastError,
       stats: this.stats,
     };
   }
