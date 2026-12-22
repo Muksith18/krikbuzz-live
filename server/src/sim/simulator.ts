@@ -39,6 +39,8 @@ export interface SimulatorDeps {
   seedSecret: string;
   intervalMs: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
+  /** Returns the commentary line for a ball (cached AI line or template). */
+  commentary?: (ball: Ball) => Promise<{ text: string; ai: boolean }>;
 }
 
 export const channelFor = (matchId: string) => `ev:${matchId}`;
@@ -213,6 +215,12 @@ export class Simulator {
       const seq = this.lastSeq + 1;
       const rng = createRng(this.deps.seedSecret, this.matchId, game.gameNo, seq);
       const { ball, next } = nextBall(game, rng, { matchId: this.matchId, seq, ts: Date.now(), force });
+      // Commentary is a cache lookup (pre-generated per over), capped at 50 ms: it can never delay the ball.
+      if (this.deps.commentary) {
+        const fallback = new Promise<null>((r) => setTimeout(() => r(null), 50));
+        const line = await Promise.race([this.deps.commentary(ball).catch(() => null), fallback]);
+        ball.commentary = line?.text ?? null;
+      }
       const ptr = pointerAfter(next);
       const isNewGame = game.startSeq === null;
 

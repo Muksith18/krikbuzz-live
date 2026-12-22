@@ -60,12 +60,20 @@ export function clientIp(req: FastifyRequest, originVerify: string | null = curr
  * (one subscriber usually owns a whole /64, so rotating addresses inside it won't help).
  */
 export function clientNetwork(req: FastifyRequest): string {
-  let ip = clientIp(req).replace(/^\[|\]$/g, '');
-  if (ip.startsWith('::ffff:')) ip = ip.slice(7); // IPv4-mapped IPv6
+  return networkOf(clientIp(req));
+}
+
+/** Expand an IPv6 address to 8 groups, then keep the /64. IPv4 (incl. IPv4-mapped) as-is. */
+export function networkOf(raw: string): string {
+  const ip = raw.trim().replace(/^\[|\]$/g, '').replace(/%.*$/, '').toLowerCase();
   if (!ip.includes(':')) return ip;
-  const [head] = ip.split('::');
-  const groups = head.split(':').filter(Boolean);
-  while (groups.length < 4) groups.push('0');
+  const mapped = /^(?:0*:)*:?ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+  if (mapped) return mapped[1];
+  const [headPart, tailPart] = ip.includes('::') ? ip.split('::') : [ip, null];
+  const head = headPart ? headPart.split(':') : [];
+  const tail = tailPart ? tailPart.split(':') : [];
+  const missing = 8 - head.length - tail.length;
+  const groups = [...head, ...Array(Math.max(0, missing)).fill('0'), ...tail].map((g) => (Number.parseInt(g || '0', 16) || 0).toString(16));
   return `${groups.slice(0, 4).join(':')}::/64`;
 }
 

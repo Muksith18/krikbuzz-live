@@ -27,6 +27,11 @@ import { simulateRoutes } from './routes/simulate';
 import { predictionRoutes } from './routes/predictions';
 import { chatRoutes } from './routes/chat';
 import { AiGateway } from './ai/gateway';
+import { AskService } from './ai/ask';
+import { Commentator } from './ai/commentary';
+import { buildInningsSummary } from './ai/summary';
+import { templateLine } from './ai/templates';
+import { askRoutes } from './routes/ask';
 import { leaderboard, scoreAfterBall } from './predictions/service';
 
 export interface BuiltApp {
@@ -55,8 +60,11 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
   });
 
   const log = (msg: string, extra?: Record<string, unknown>) => app.log.info(extra ?? {}, msg);
+  const ai = new AiGateway(config, db);
+  const commentator = new Commentator(ai, bus, config.simSeedSecret);
   const sims = new Map<string, Simulator>();
   for (const m of SEED_MATCHES.filter((x) => x.simulated)) {
+    const isDemo = m.id === 'demo';
     const sim = new Simulator({
       db,
       bus,
@@ -65,22 +73,52 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
       seedSecret: config.simSeedSecret,
       intervalMs: config.simIntervalMs,
       log,
+      // The hidden smoke-test match uses template commentary only (no AI quota).
+      commentary: isDemo ? (b) => commentator.lineFor(b) : async (b) => ({ text: templateLine(b), ai: false }),
     });
     await sim.listenForControl();
     sims.set(m.id, sim);
   }
 
-  const ai = new AiGateway(config, db);
-  const ctx: AppContext = { config, db, bus, hub, tokens: new TokenService(config.jwtSecret), sims, ai, startedAt: Date.now() };
+  const ctx: AppContext = {
+    config,
+    db,
+    bus,
+    hub,
+    tokens: new TokenService(config.jwtSecret),
+    sims,
+    ai,
+    ask: new AskService(ai),
+    commentator,
+    startedAt: Date.now(),
+  };
 
-  // Leader-only work after each ball: score the over, push the live leaderboard.
+  // Leader-only work after each ball (idempotent, so a failover can't double-apply it).
   for (const sim of sims.values()) {
     sim.onBall(async ({ ball, after }) => {
+      if (ball.matchId === 'demo') commentator.maybePreRoll(ball.matchId, after, ball.seq + 1);
+
+      // M4: score the over that just ended and push the live leaderboard.
       const result = await scoreAfterBall(db, ball, after);
-      if (!result) return;
-      await hub.broadcast(ball.matchId, { type: 'over_result', ...result });
-      const { rows } = await leaderboard(db, ball.matchId, { scope: 'all', gameNo: ball.gameNo, limit: 20 });
-      await hub.broadcast(ball.matchId, { type: 'leaderboard', matchId: ball.matchId, leaderboard: rows });
+      if (result) {
+        await hub.broadcast(ball.matchId, { type: 'over_result', ...result });
+        const { rows } = await leaderboard(db, ball.matchId, { scope: 'all', gameNo: ball.gameNo, limit: 20 });
+        await hub.broadcast(ball.matchId, { type: 'leaderboard', matchId: ball.matchId, leaderboard: rows });
+      }
+
+      // G2: innings summary when an innings ends (written once per innings).
+      const inn = after.innings[ball.innings - 1];
+      if (inn?.complete && inn.lastSeq === ball.seq && ball.matchId === 'demo') {
+        void (async () => {
+          const summary = await buildInningsSummary(ai, after, ball.innings);
+          const inserted = await db.query(
+            `INSERT INTO innings_summaries (match_id, game_no, innings, headline, highlights, ai_generated, ball_seq)
+             VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING innings`,
+            [ball.matchId, ball.gameNo, ball.innings, summary.headline, JSON.stringify(summary.highlights), summary.aiGenerated, ball.seq],
+          );
+          if (inserted.length) await hub.broadcast(ball.matchId, { type: 'innings_summary', summary, ballSeq: ball.seq });
+        })().catch((err) => log('innings summary failed', { error: (err as Error).message }));
+      }
     });
   }
 
@@ -122,6 +160,7 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
   simulateRoutes(app, ctx);
   predictionRoutes(app, ctx);
   chatRoutes(app, ctx);
+  askRoutes(app, ctx);
 
   // ---- static SPA (production build of /web) ----------------------------------
   const webDist = config.webDist ?? resolve(process.cwd(), 'web/dist');

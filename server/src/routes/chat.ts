@@ -82,6 +82,8 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
     // Overall attempt caps (incl. blocked attempts), well below the shared moderation budget.
     await rateLimit(ctx, `chat-attempt:${who}`, 10, 60_000, 'Too many chat attempts; wait a minute');
     await rateLimit(ctx, `chat-attempt-ip:${ip}`, 30, 60_000, 'Too many chat attempts from this network; wait a minute');
+    // Shared accounts also have an account-wide ceiling, below the moderation budget.
+    if (shared) await rateLimit(ctx, `chat-attempt-shared:${user.id}`, 30, 60_000, 'This shared test account is busy; sign up for your own account');
 
     const local = checkBlocklist(text);
     if (local.blocked) {

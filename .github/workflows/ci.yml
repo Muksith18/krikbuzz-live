@@ -26,6 +26,8 @@ jobs:
         run: pnpm -r typecheck
       - name: Unit + integration tests (PGlite + in-memory bus)
         run: pnpm test
+      - name: AI evals (grounding, refusals, injection)
+        run: pnpm test:evals
       - name: Build
         run: pnpm build
 
