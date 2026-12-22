@@ -58,9 +58,9 @@ export function Match() {
 
   return (
     <div className="space-y-3 sm:space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="min-w-0 truncate font-score text-lg font-semibold text-haze sm:text-2xl">{summary.title}</h1>
-        <div className="flex shrink-0 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="w-full min-w-0 truncate font-score text-lg font-semibold text-haze sm:w-auto sm:text-2xl">{summary.title}</h1>
+        <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
           <ConnectionPill state={feed.conn} fans={feed.fans} />
           {summary.status === 'live' && <WicketAlerts matchId={id} />}
         </div>
