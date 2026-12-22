@@ -2,6 +2,44 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-22 (evening): Day-1 gate passed live
+**Live URL:** https://dd4c7lc3oddv8.cloudfront.net (CloudFormation stack `krikbuzz-live`, ap-south-1b, instance i-0a83c95c4453b7366)
+
+**Done**
+- Engine: fold-derived scoreboard, HMAC RNG, property tests.
+- Simulator: leader lock with epoch fencing; tests cover kill -9 failover and a zombie leader.
+- Hub: register-then-replay; ring buffer with DB fallback; gap repair; presence.
+- Auth: scrypt + HS256 JWT; role always read from the DB.
+- Matches, balls, scorecard; admin simulate with demo guard rails.
+- Predictions: FOR SHARE lock, unique pick, idempotent scoring, void handling.
+- Leaderboard computed in SQL.
+- Chat: blocklist, then rate limit, then LLM moderation, which fails open and re-checks later.
+- AI gateway: Groq, then Gemini; circuit breakers and budgets.
+- Web: scorebug, over tracker, feed, scorecard; accessible tabs; announcer.
+- Infra: CloudFront + EC2 (Caddy, 2 apps, Postgres, Redis); secrets in SSM; deploys through `scripts/deploy.ps1`.
+- CI: tests, gitleaks, compose stack, failover.
+- 82 unit/integration tests and 9 contract tests.
+
+**Live gate results (run against the CloudFront URL)**
+- Contract suite: 9/9 pass. This includes Authorization forwarding on GET through the CDN, the 50-client test, and replay.
+- Fan-out latency over 50 clients: p50 34 ms, p99 36 ms, skew-corrected via `/api/time`.
+- Rolling deploy: largest ball gap 2202 ms, 0 seq holes.
+- Both replicas serve WebSocket fans (`/api/status` lists app-1 and app-2).
+
+**Deviations**
+- Leaderboard uses SQL as the source of truth with no Redis ZSET cache. This is simpler, and the SQL aggregate is cheap at this scale.
+- Deploys run through SSM from `scripts/deploy.ps1` rather than GitHub OIDC.
+- Migrations live in a TS module (no separate .sql files) so the bundle needs nothing from disk.
+- The local dev clock is about 1.2 s fast, which is why `/api/time` exists for skew correction.
+
+**Next (23 Dec)**
+- AI: commentary pre-rolled per over plus the guard; Ask router, facts and guard; innings summary; evals.
+- UI tabs: Predict, Leaderboard, Chat, Ask.
+- Bots.
+
+**Waiting on the user**
+- `GROQ_API_KEY` and `GEMINI_API_KEY`. Until they are set, AI runs in template mode and moderation runs the blocklist only.
+
 ## 2026-12-22: Day 1 kickoff
 **Done**
 - Plan v3 approved after 3 rounds of rubric review (`docs/PLAN.md`).
