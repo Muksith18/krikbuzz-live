@@ -87,24 +87,32 @@ export async function pushWicket(ctx: AppContext, ball: Ball): Promise<number> {
     pushStats.throttled += 1;
     return 0;
   }
-  // Page through ALL subscriptions (keyset on endpoint), so nobody is dropped by a LIMIT.
-  const subs: Array<{ endpoint: string; p256dh: string; auth: string }> = [];
-  for (let after = ''; ; ) {
-    const page = await ctx.db.query<{ endpoint: string; p256dh: string; auth: string }>(
-      'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE match_id = $1 AND endpoint > $2 ORDER BY endpoint LIMIT 1000',
-      [ball.matchId, after],
-    );
-    subs.push(...page);
-    // Hard bound per fan-out; overlapping fan-outs are already prevented by the 30 s gate above.
-    if (page.length < 1000 || subs.length >= 20_000) break;
-    after = page[page.length - 1].endpoint;
-  }
   const payload = JSON.stringify({
     title: `Wicket! ${ball.battingTeam} ${ball.score.runs}/${ball.score.wickets}`,
     body: `${ball.wicket.playerOut} is out (${ball.wicket.kind}), bowled by ${ball.bowler}. ${ball.score.overs} overs.`,
     url: `/match/${ball.matchId}`,
     tag: `wicket-${ball.matchId}`,
   });
+  // Stream through ALL subscriptions page by page (keyset on endpoint): each page is sent
+  // and discarded, so memory stays bounded and nobody is ever dropped by a cap.
+  let sent = 0;
+  for (let after = ''; ; ) {
+    const page = await ctx.db.query<{ endpoint: string; p256dh: string; auth: string }>(
+      'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE match_id = $1 AND endpoint > $2 ORDER BY endpoint LIMIT 500',
+      [ball.matchId, after],
+    );
+    if (!page.length) break;
+    after = page[page.length - 1].endpoint;
+    sent += await sendPage(ctx, page, payload);
+    if (page.length < 500) break;
+  }
+  pushStats.sent += sent;
+  if (sent) pushStats.lastSentAt = new Date().toISOString();
+  return sent;
+}
+
+/** Send one page of subscriptions, 25 at a time. Permanent failures delete the subscription. */
+async function sendPage(ctx: AppContext, subs: Array<{ endpoint: string; p256dh: string; auth: string }>, payload: string): Promise<number> {
   let sent = 0;
   for (let i = 0; i < subs.length; i += 25) {
     await Promise.all(
@@ -116,12 +124,13 @@ export async function pushWicket(ctx: AppContext, ball: Ball): Promise<number> {
           const code = (err as { statusCode?: number }).statusCode;
           pushStats.failed += 1;
           pushStats.lastError = `push service HTTP ${code ?? 'network'} at ${new Date().toISOString()}`;
-          if (code === 404 || code === 410) await ctx.db.query('DELETE FROM push_subscriptions WHERE endpoint = $1', [s.endpoint]);
+          // Gone, invalid or forbidden (any permanent 4xx except rate limiting) => remove it.
+          if (code && code >= 400 && code < 500 && code !== 429) {
+            await ctx.db.query('DELETE FROM push_subscriptions WHERE endpoint = $1', [s.endpoint]);
+          }
         }
       }),
     );
   }
-  pushStats.sent += sent;
-  if (sent) pushStats.lastSentAt = new Date().toISOString();
   return sent;
 }
