@@ -12,6 +12,30 @@ export function WicketAlerts({ matchId }: { matchId: string }) {
     navigator.serviceWorker.ready.then((reg) => reg.pushManager.getSubscription()).then((s) => setOn(!!s)).catch(() => {});
   }, [supported]);
 
+  // iPhone/iPad: Safari only offers web push to sites added to the Home Screen (iOS 16.4+).
+  const isIOS = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const standalone =
+    typeof window !== 'undefined' && (window.matchMedia('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true);
+  if (!supported && isIOS && !standalone) {
+    return (
+      <div className="flex flex-col items-end gap-1">
+        <button
+          type="button"
+          onClick={() =>
+            setNote('iPhone only allows alerts for apps on the Home Screen: open this page in Safari (not inside WhatsApp), tap Share, then "Add to Home Screen". Open Krikbuzz from the Home Screen and tap "Get wicket alerts" there.')
+          }
+          className="min-h-11 rounded-full bg-stand px-3 text-sm text-floodlight hover:bg-stand-2"
+        >
+          Get wicket alerts
+        </button>
+        {note && (
+          <p role="status" className="max-w-xs text-right text-xs text-haze">
+            {note}
+          </p>
+        )}
+      </div>
+    );
+  }
   if (!supported) return null;
 
   async function toggle() {
