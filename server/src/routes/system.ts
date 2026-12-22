@@ -4,6 +4,13 @@ import type { AppContext } from '../context';
 
 const loop = monitorEventLoopDelay({ resolution: 20 });
 loop.enable();
+// Sample the event-loop lag on a timer; requests only read the last value
+// (so a flood of /api/ready calls cannot manipulate the readiness state).
+let lastLagMs = 0;
+setInterval(() => {
+  lastLagMs = Number.isFinite(loop.mean) ? loop.mean / 1e6 : 0;
+  loop.reset();
+}, 1000).unref();
 
 export function systemRoutes(app: FastifyInstance, ctx: AppContext): void {
   // Contract: exactly {"status":"ok"}. Nothing else, ever.
@@ -13,8 +20,7 @@ export function systemRoutes(app: FastifyInstance, ctx: AppContext): void {
   // Redis being down is a DEGRADED state (reported on /api/status), not unready,
   // so a Redis blip never takes the whole site offline.
   app.get('/api/ready', async (_req, reply) => {
-    const lagMs = loop.mean / 1e6;
-    loop.reset();
+    const lagMs = lastLagMs;
     const dbOk = await ctx.db.ping();
     const ready = dbOk && lagMs < 200;
     return reply.code(ready ? 200 : 503).send({ ready, db: dbOk, eventLoopLagMs: Math.round(lagMs) });

@@ -2,7 +2,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Config } from '../config';
 import type { Db } from '../db';
-import { hashPassword } from '../auth/passwords';
+import { hashPassword, verifyPassword } from '../auth/passwords';
 
 export const TEST_FAN_EMAILS = ['fan1@krikbuzz.test', 'fan2@krikbuzz.test'];
 export const SMOKE_EMAIL = 'smoke@krikbuzz.test';
@@ -12,8 +12,17 @@ async function ensureUser(
   db: Db,
   u: { email: string; name: string; password: string; role?: 'fan' | 'admin'; isBot?: boolean; isTest?: boolean },
 ): Promise<void> {
-  const existing = await db.query('SELECT id FROM users WHERE email = $1', [u.email]);
-  if (existing.length) return;
+  const existing = await db.query<{ id: string; password_hash: string }>('SELECT id, password_hash FROM users WHERE email = $1', [u.email]);
+  if (existing.length) {
+    // If the configured password was rotated, update the hash and revoke old tokens.
+    if (!u.isBot && !(await verifyPassword(u.password, existing[0].password_hash))) {
+      await db.query('UPDATE users SET password_hash = $2, token_version = token_version + 1 WHERE id = $1', [
+        existing[0].id,
+        await hashPassword(u.password),
+      ]);
+    }
+    return;
+  }
   await db.query(
     `INSERT INTO users (id, email, name, password_hash, role, is_bot, is_test) VALUES ($1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT (email) DO NOTHING`,

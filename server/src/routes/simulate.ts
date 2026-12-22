@@ -49,6 +49,8 @@ export function simulateRoutes(app: FastifyInstance, ctx: AppContext): void {
     if (action === 'start' || action === 'resume') {
       cmd = { action: 'resume' };
     } else if (action === 'pause' || action === 'stop') {
+      // Pauses can't be chained to freeze the demo: at most 3 per 10 minutes.
+      if (isDemo) await rateLimit(ctx, `sim-pause:${row.id}`, 3, 10 * 60_000, 'The demo can be paused 3 times per 10 minutes');
       const max = isDemo ? 30_000 : 10 * 60_000;
       cmd = { action: 'pause', pauseMs: Math.min(body.durationMs ?? max, max) };
     } else if (action === 'speed') {

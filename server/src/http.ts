@@ -44,11 +44,13 @@ export function errorBody(err: unknown): { status: number; body: { error: string
  * address, so per-IP limits must use CloudFront-Viewer-Address ("ip:port").
  */
 export function clientIp(req: FastifyRequest): string {
+  // CloudFront sets this header itself (a viewer cannot forge it), and Caddy only
+  // accepts requests carrying CloudFront's secret X-Origin-Verify header, so in
+  // production every request reaching us came through CloudFront.
   const viewer = req.headers['cloudfront-viewer-address'];
   if (typeof viewer === 'string' && viewer.includes(':')) return viewer.slice(0, viewer.lastIndexOf(':'));
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff) return xff.split(',')[0].trim();
-  return req.ip;
+  // Never trust a client-supplied X-Forwarded-For for rate limiting: use the socket peer.
+  return req.socket.remoteAddress ?? req.ip;
 }
 
 export interface AuthedUser extends PublicUser {

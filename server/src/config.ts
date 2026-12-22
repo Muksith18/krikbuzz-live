@@ -35,6 +35,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const isProd = env.NODE_ENV === 'production';
   const jwtSecret = opt(env.JWT_SECRET) ?? (isProd ? '' : 'dev-only-jwt-secret-dev-only-jwt-secret');
   if (isProd && jwtSecret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters in production');
+  // Fail closed in production: no built-in default secrets or passwords.
+  if (isProd) {
+    for (const key of ['SIM_SEED_SECRET', 'ADMIN_PASSWORD', 'FAN_PASSWORD'] as const) {
+      const v = opt(env[key]);
+      if (!v || v.length < 12 || v.startsWith('change-me')) throw new Error(`${key} must be set (12+ chars) in production`);
+    }
+  }
   return {
     port: Number(env.PORT ?? 8080),
     env: env.NODE_ENV ?? 'development',

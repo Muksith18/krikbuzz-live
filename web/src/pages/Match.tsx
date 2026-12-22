@@ -1,0 +1,82 @@
+import { useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { useMatchFeed } from '../hooks/useMatchFeed';
+import { Scorebug } from '../components/Scorebug';
+import { Feed } from '../components/Feed';
+import { ScorecardView } from '../components/ScorecardView';
+import { Announcer } from '../components/Announcer';
+import { ConnectionPill, EmptyState, ErrorState, Skeleton } from '../components/States';
+import { Tabs, TabPanel, type TabDef } from '../components/Tabs';
+
+const TABS: TabDef[] = [
+  { id: 'live', label: 'Live' },
+  { id: 'scorecard', label: 'Scorecard' },
+];
+
+export function Match() {
+  const { id = 'demo' } = useParams();
+  const feed = useMatchFeed(id);
+  const [tab, setTab] = useState('live');
+  const { summary, balls } = feed;
+
+  if (feed.error && !summary) {
+    return (
+      <div className="space-y-4">
+        <h1 className="font-score text-3xl font-bold">Match</h1>
+        <ErrorState message={feed.error} onRetry={feed.retry} />
+      </div>
+    );
+  }
+  if (!summary) {
+    return (
+      <div className="space-y-4" aria-busy="true">
+        <h1 className="sr-only">Loading match</h1>
+        <Skeleton className="h-52" />
+        <Skeleton className="h-11 w-2/3" />
+        <Skeleton className="h-64" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="font-score text-2xl font-semibold text-haze">{summary.title}</h1>
+        <ConnectionPill state={feed.conn} fans={feed.fans} />
+      </div>
+
+      {feed.conn !== 'live' && feed.conn !== 'connecting' && (
+        <p role="status" className="rounded-lg bg-stand-2 px-3 py-2 text-sm">
+          {feed.conn === 'offline'
+            ? "You're offline. We'll catch you up on every ball as soon as you reconnect."
+            : feed.conn === 'reconnecting'
+              ? 'Connection dropped. Reconnecting; no balls will be missed.'
+              : 'Catching up on missed balls…'}
+        </p>
+      )}
+      {feed.caughtUp !== null && feed.conn === 'live' && (
+        <p role="status" className="flex items-center justify-between gap-2 rounded-lg bg-turf/20 px-3 py-2 text-sm text-turf-ink">
+          Caught up on {feed.caughtUp} ball{feed.caughtUp === 1 ? '' : 's'} you missed.
+          <button type="button" onClick={feed.dismissCaughtUp} className="min-h-11 rounded px-2 underline underline-offset-4">
+            Dismiss
+          </button>
+        </p>
+      )}
+
+      {summary.status === 'upcoming' && !balls.length ? (
+        <EmptyState title="This match hasn't started">The scoreboard, predictions and chat open when the first ball is bowled.</EmptyState>
+      ) : (
+        <Scorebug summary={summary} balls={balls} />
+      )}
+
+      <Tabs tabs={TABS} active={tab} onChange={setTab} label="Match sections" />
+      <TabPanel id="live" active={tab}>
+        <Feed balls={balls} />
+      </TabPanel>
+      <TabPanel id="scorecard" active={tab}>
+        <ScorecardView matchId={id} version={summary.lastSeq} />
+      </TabPanel>
+      <Announcer balls={balls} />
+    </div>
+  );
+}

@@ -132,12 +132,24 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 4096 });
   const alive = new WeakMap<WebSocket, boolean>();
   app.server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    socket.on('error', () => socket.destroy());
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://localhost');
+    } catch {
+      socket.destroy();
+      return;
+    }
     if (url.pathname !== '/ws' && url.pathname !== '/ws/') {
       socket.destroy();
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => void onConnection(ws, url));
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      // Attach the error handler synchronously, before any await, so a socket
+      // error can never become an unhandled 'error' event that crashes the process.
+      ws.on('error', () => ws.terminate());
+      onConnection(ws, url).catch(() => ws.terminate());
+    });
   });
 
   async function onConnection(ws: WebSocket, url: URL): Promise<void> {
