@@ -2,6 +2,28 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-22 (after the keys were added): AI live, deployed `8dbac2d`
+**Fixed:** the configured LLM IDs had been retired by the providers (llama-3.x and gemini-2.0-flash-lite returned 404). Switched to Groq `openai/gpt-oss-20b` (fast) and `openai/gpt-oss-120b` (smart) with low reasoning effort, and Gemini `gemini-3.5-flash-lite` (low thinking) as the fallback. `/status` now shows the model names and a classified last error.
+
+**Verified live**
+
+| Check | Result |
+|---|---|
+| AI calls | 11/11 ok |
+| Commentary | 25 AI lines vs 1 template line; 57/59 passed the guard (96.6%) |
+| Ask | LLM-phrased and grounded; refusals still number-free |
+| LLM moderation | Blocks insults that aren't on the blocklist (422) |
+| Whisper voice | Transcribes and answers |
+| Offline PWA | Works when signed in |
+| Lighthouse (mobile) | Accessibility 100, SEO 100, Best Practices 96 |
+| Contract suite | 10/10 |
+
+**Still for the user**
+1. Push notifications in a real Chrome window: press "Get wicket alerts", then on `/admin` press "Force a wicket". A notification should arrive within a few seconds. (Playwright's Chromium has no push service, so this couldn't be automated.)
+2. Commit on 23-27 Dec.
+3. Walkthrough rehearsal.
+4. Submit by 8 PM on 27 Dec using `docs/SUBMISSION.md`; deploy freeze from 9 PM.
+
 ## 2026-12-22 (late night): advisor review fixes, deployed `5d3dead`
 - **History retention:** keep the current and previous game. `since=0` now returns about 300-1000 balls ending at the live head (verified live: 287 balls, `hasMore: false`). The hub's replay floor is the oldest retained seq, so a replay never has a silent gap.
 - **Public admin login:** can no longer pause or reset `demo` (returns `applied:false`); speed auto-reverts after 60 s.
