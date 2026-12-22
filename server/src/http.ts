@@ -55,6 +55,20 @@ export function clientIp(req: FastifyRequest, originVerify: string | null = curr
   return req.socket.remoteAddress ?? req.ip;
 }
 
+/**
+ * The client's network, for abuse-control keys: IPv4 as-is, IPv6 collapsed to its /64
+ * (one subscriber usually owns a whole /64, so rotating addresses inside it won't help).
+ */
+export function clientNetwork(req: FastifyRequest): string {
+  let ip = clientIp(req).replace(/^\[|\]$/g, '');
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7); // IPv4-mapped IPv6
+  if (!ip.includes(':')) return ip;
+  const [head] = ip.split('::');
+  const groups = head.split(':').filter(Boolean);
+  while (groups.length < 4) groups.push('0');
+  return `${groups.slice(0, 4).join(':')}::/64`;
+}
+
 let currentOriginVerify: string | null = null;
 /** Called once at startup with config.originVerify. */
 export function setOriginVerify(secret: string | null): void {

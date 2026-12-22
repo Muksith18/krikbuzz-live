@@ -16,7 +16,7 @@ import { chatSchema, type ChatMessage } from '@krikbuzz/shared';
 import type { AppContext } from '../context';
 import { checkBlocklist } from '../chat/blocklist';
 import { moderateWithLlm } from '../chat/moderation';
-import { HttpError, clientIp, parse, rateLimit, requireUser, type AuthedUser } from '../http';
+import { HttpError, clientNetwork, parse, rateLimit, requireUser, type AuthedUser } from '../http';
 import { protectedEmails } from '../users/seed';
 import { requireMatch } from './matches';
 
@@ -71,32 +71,35 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
     }
     const { text } = parse(chatSchema, req.body);
 
-    // Shared test accounts get an account+IP cooldown instead of an account-wide mute.
-    if (await ctx.bus.get(`mute:${user.id}:${clientIp(req)}`)) {
+    // Abuse keys use the client NETWORK (IPv6 /64). Publicly shared test accounts are
+    // additionally scoped per network, so one person can't lock every grader out.
+    const ip = clientNetwork(req);
+    const shared = protectedEmails(ctx.config).includes(user.email);
+    const who = shared ? `${user.id}:${ip}` : user.id;
+    if (await ctx.bus.get(`mute:${user.id}:${ip}`)) {
       throw new HttpError(403, 'MUTED', 'You are muted for a few minutes after repeated blocked messages');
     }
     // Overall attempt caps (incl. blocked attempts), well below the shared moderation budget.
-    await rateLimit(ctx, `chat-attempt:${user.id}`, 10, 60_000, 'Too many chat attempts; wait a minute');
-    await rateLimit(ctx, `chat-attempt-ip:${clientIp(req)}`, 30, 60_000, 'Too many chat attempts from this network; wait a minute');
+    await rateLimit(ctx, `chat-attempt:${who}`, 10, 60_000, 'Too many chat attempts; wait a minute');
+    await rateLimit(ctx, `chat-attempt-ip:${ip}`, 30, 60_000, 'Too many chat attempts from this network; wait a minute');
 
     const local = checkBlocklist(text);
     if (local.blocked) {
-      await onBlocked(ctx, row.id, user, text, 'blocklist', local.reason ?? 'blocked', clientIp(req));
+      await onBlocked(ctx, row.id, user, text, 'blocklist', local.reason ?? 'blocked', ip);
       throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
     }
 
-    await rateLimit(ctx, `chat:${user.id}`, CHAT_LIMIT, CHAT_WINDOW_MS, 'Slow down: at most 5 messages every 10 seconds');
+    await rateLimit(ctx, `chat:${who}`, CHAT_LIMIT, CHAT_WINDOW_MS, 'Slow down: at most 5 messages every 10 seconds');
 
     const verdict = await moderateWithLlm(ctx.ai, text, 800);
     if (verdict.verdict === 'block') {
       // The slot stays used: LLM-blocked spam must cost the sender, not the shared AI budget.
-      await onBlocked(ctx, row.id, user, text, 'llm', verdict.category, clientIp(req));
+      await onBlocked(ctx, row.id, user, text, 'llm', verdict.category, ip);
       throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
     }
 
     const message = await publishChat(ctx, row.id, user, text);
 
-    const ip = clientIp(req);
     if (verdict.verdict === 'unavailable' && ctx.ai.enabled) {
       // Fail-open path: re-check with a relaxed timeout; retract if it turns out abusive.
       setTimeout(() => {

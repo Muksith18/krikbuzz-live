@@ -143,7 +143,7 @@ describe('contract: realtime (M3)', () => {
 
   it('reconnect with ?since gets every missed ball in order, then live', async () => {
     const m = (await call('GET', '/api/matches/demo')).body;
-    const since = m.lastSeq - 10;
+    const since = Math.max(0, m.lastSeq - 10);
     const c = ws(`/ws?matchId=demo&since=${since}`);
     sockets.push(c.sock);
     await c.open;
