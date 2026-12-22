@@ -65,7 +65,7 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
   });
 
   const log = (msg: string, extra?: Record<string, unknown>) => app.log.info(extra ?? {}, msg);
-  const ai = new AiGateway(config, db);
+  const ai = new AiGateway(config, db, fetch, bus);
   const commentator = new Commentator(ai, bus, config.simSeedSecret);
   const sims = new Map<string, Simulator>();
   for (const m of SEED_MATCHES.filter((x) => x.simulated)) {
@@ -101,7 +101,10 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
   // Leader-only work after each ball (idempotent, so a failover can't double-apply it).
   for (const sim of sims.values()) {
     sim.onBall(async ({ ball, after }) => {
-      if (ball.matchId === 'demo') commentator.maybePreRoll(ball.matchId, after, ball.seq + 1);
+      // AI commentary and bots only while someone is watching: free-tier LLM quotas are
+      // daily, so an empty stadium must not burn them over 40 days of uptime.
+      const watched = hub.totalFans(ball.matchId) > 0;
+      if (ball.matchId === 'demo' && watched) commentator.maybePreRoll(ball.matchId, after, ball.seq + 1);
 
       // Retention: when a new game starts, keep only the current and previous game's
       // balls. `GET /balls?since=0` then always returns everything retained, ending at
@@ -122,7 +125,7 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
       if (ball.isWicket && ball.matchId === 'demo') void pushWicket(ctx, ball).catch(() => {});
 
       // Labelled demo bots: predict the next over, one chat line per over.
-      await botsAfterBall(ctx, ball, after);
+      if (watched) await botsAfterBall(ctx, ball, after);
 
       // G2: innings summary when an innings ends (written once per innings).
       const inn = after.innings[ball.innings - 1];

@@ -93,7 +93,7 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
 
     await rateLimit(ctx, `chat:${who}`, CHAT_LIMIT, CHAT_WINDOW_MS, 'Slow down: at most 5 messages every 10 seconds');
 
-    const verdict = await moderateWithLlm(ctx.ai, text, 800);
+    const verdict = await moderateWithLlm(ctx.ai, text, 1500);
     if (verdict.verdict === 'block') {
       // The slot stays used: LLM-blocked spam must cost the sender, not the shared AI budget.
       await onBlocked(ctx, row.id, user, text, 'llm', verdict.category, ip);

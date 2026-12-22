@@ -11,6 +11,7 @@
  */
 import type { Config } from '../config';
 import type { Db } from '../db';
+import type { Bus } from '../bus';
 
 export type Purpose = 'ask' | 'moderation' | 'summary' | 'commentary' | 'intent';
 export type Tier = 'fast' | 'smart' | 'guard';
@@ -45,6 +46,15 @@ class ProviderError extends Error {
   }
 }
 
+/** Provider order per purpose (see takeDaily for why they differ). */
+const CHAINS: Record<Purpose, Array<'groq' | 'gemini'>> = {
+  commentary: ['gemini', 'groq'],
+  moderation: ['groq', 'gemini'],
+  ask: ['groq', 'gemini'],
+  intent: ['groq', 'gemini'],
+  summary: ['groq', 'gemini'],
+};
+
 /** Requests per minute allowed per purpose (per instance). Ask > moderation > summary > commentary. */
 const BUDGET_PER_MIN: Record<Purpose, number> = { ask: 20, intent: 10, moderation: 40, summary: 4, commentary: 6 };
 
@@ -73,6 +83,7 @@ export class AiGateway {
     private config: Config,
     private db: Db | null,
     private fetchImpl: typeof fetch = fetch,
+    private bus: Bus | null = null,
   ) {}
 
   get enabled(): boolean {
@@ -98,15 +109,17 @@ export class AiGateway {
       this.stats.skippedBudget += 1;
       return null;
     }
-    const providers: Array<'groq' | 'gemini'> = [];
-    if (this.config.groqApiKey) providers.push('groq');
-    if (this.config.geminiApiKey) providers.push('gemini');
+    // Free tiers have small per-model DAILY quotas (Groq: 100 requests/day/model), so each
+    // purpose has its own provider chain: commentary leans on Gemini, moderation has a
+    // dedicated safety model, Ask/summaries use the big model. Quotas never collide.
+    const providers = CHAINS[req.purpose].filter((p) => (p === 'groq' ? this.config.groqApiKey : this.config.geminiApiKey));
 
     for (const p of providers) {
       const br = this.breaker(p, req.purpose);
       if (br.openUntil > Date.now()) continue;
       const started = Date.now();
       const model = this.modelFor(p, req.tier);
+      if (!(await this.takeDaily(p, model, req.purpose))) continue;
       try {
         this.stats.calls += 1;
         const text = p === 'groq' ? await this.callGroq(model, req) : await this.callGemini(model, req);
@@ -122,7 +135,10 @@ export class AiGateway {
         // Only outages trip the breaker (network, timeout, 429, 5xx). A 4xx caused by
         // one request's content must not let a user switch the provider off for everyone.
         const status = err instanceof ProviderError ? err.status : 0;
-        if (status === 0 || status === 429 || status >= 500) {
+        if (status === 429) {
+          // Quota exhausted (often the daily one): stop asking this provider for a while.
+          br.openUntil = Date.now() + 10 * 60_000;
+        } else if (status === 0 || status >= 500) {
           br.failures += 1;
           if (br.failures >= 3) br.openUntil = Date.now() + 30_000;
         }
@@ -141,6 +157,43 @@ export class AiGateway {
     if (p === 'gemini') return this.config.geminiModel;
     if (tier === 'guard') return this.config.groqModelGuard ?? this.config.groqModelFast;
     return tier === 'smart' ? this.config.groqModelSmart : this.config.groqModelFast;
+  }
+
+  /**
+   * Global (all replicas, via Redis) daily request cap per model, kept just under the
+   * provider's free-tier limit, plus a separate daily cap for commentary so it can
+   * never use up the quota that moderation and Ask need.
+   */
+  private async takeDaily(p: 'groq' | 'gemini', model: string, purpose: Purpose): Promise<boolean> {
+    if (!this.bus) return true;
+    const day = new Date().toISOString().slice(0, 10);
+    try {
+      if (purpose === 'commentary') {
+        const used = await this.bus.incr(`ai:day:${day}:commentary`);
+        if (used > this.config.aiDailyCapCommentary) return false;
+      }
+      const cap = p === 'groq' ? this.config.aiDailyCapGroq : this.config.aiDailyCapGemini;
+      const n = await this.bus.incr(`ai:day:${day}:${p}:${model}`);
+      return n <= cap;
+    } catch {
+      return true; // Redis hiccup: let the provider's own limit decide
+    }
+  }
+
+  /** Today's usage per model, for /status. */
+  async dailyUsage(): Promise<Record<string, number>> {
+    if (!this.bus) return {};
+    const day = new Date().toISOString().slice(0, 10);
+    const out: Record<string, number> = {};
+    const keys = [
+      `groq:${this.config.groqModelFast}`,
+      `groq:${this.config.groqModelSmart}`,
+      `groq:${this.config.groqModelGuard ?? this.config.groqModelFast}`,
+      `gemini:${this.config.geminiModel}`,
+      'commentary',
+    ];
+    for (const k of keys) out[k] = Number((await this.bus.get(`ai:day:${day}:${k}`).catch(() => null)) ?? 0);
+    return out;
   }
 
   private async callGroq(model: string, req: CompleteRequest): Promise<string> {

@@ -21,6 +21,10 @@ export interface Config {
   groqModelFast: string;
   groqModelSmart: string;
   groqModelGuard: string | null;
+  /** Daily request caps (free tiers): per Groq model, per Gemini model, and for commentary overall. */
+  aiDailyCapGroq: number;
+  aiDailyCapGemini: number;
+  aiDailyCapCommentary: number;
   geminiModel: string;
   vapidPublicKey: string | null;
   vapidPrivateKey: string | null;
@@ -64,7 +68,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     geminiApiKey: opt(env.GEMINI_API_KEY),
     groqModelFast: opt(env.GROQ_MODEL_FAST) ?? 'openai/gpt-oss-20b',
     groqModelSmart: opt(env.GROQ_MODEL_SMART) ?? 'openai/gpt-oss-120b',
-    groqModelGuard: opt(env.GROQ_MODEL_GUARD),
+    groqModelGuard: opt(env.GROQ_MODEL_GUARD) ?? 'openai/gpt-oss-safeguard-20b',
+    aiDailyCapGroq: Number(env.AI_DAILY_CAP_GROQ ?? 95),
+    aiDailyCapGemini: Number(env.AI_DAILY_CAP_GEMINI ?? 900),
+    aiDailyCapCommentary: Number(env.AI_DAILY_CAP_COMMENTARY ?? 400),
     geminiModel: opt(env.GEMINI_MODEL) ?? 'gemini-3.5-flash-lite',
     vapidPublicKey: opt(env.VAPID_PUBLIC_KEY),
     vapidPrivateKey: opt(env.VAPID_PRIVATE_KEY),
