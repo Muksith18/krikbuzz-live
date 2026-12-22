@@ -13,7 +13,7 @@ import type { Ball } from '@krikbuzz/shared';
 import type { AppContext } from '../context';
 import { HttpError, clientNetwork, optionalUser, parse, rateLimit } from '../http';
 
-const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /\.push\.apple\.com$/, /\.notify\.windows\.com$/, /^android\.googleapis\.com$/];
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /^web\.push\.apple\.com$/, /\.notify\.windows\.com$/, /^android\.googleapis\.com$/];
 
 export function isAllowedEndpoint(endpoint: string): boolean {
   try {
