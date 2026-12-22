@@ -221,7 +221,7 @@ Resources:
         CacheBehaviors:
           - PathPattern: /api/*
             TargetOriginId: origin
-            ViewerProtocolPolicy: allow-all
+            ViewerProtocolPolicy: https-only
             AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
             CachedMethods: [GET, HEAD]
             Compress: true
@@ -230,7 +230,7 @@ Resources:
             ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
           - PathPattern: /ws*
             TargetOriginId: origin
-            ViewerProtocolPolicy: allow-all
+            ViewerProtocolPolicy: https-only
             AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
             CachedMethods: [GET, HEAD]
             Compress: false
