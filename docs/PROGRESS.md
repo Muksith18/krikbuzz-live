@@ -2,6 +2,14 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-22 (late night): advisor review fixes, deployed `5d3dead`
+- **History retention:** keep the current and previous game. `since=0` now returns about 300-1000 balls ending at the live head (verified live: 287 balls, `hasMore: false`). The hub's replay floor is the oldest retained seq, so a replay never has a silent gap.
+- **Public admin login:** can no longer pause or reset `demo` (returns `applied:false`); speed auto-reverts after 60 s.
+- **Leaderboard:** a signed-in caller is always in the returned rows.
+- **Service worker:** caches user-agnostic match data even for signed-in fans, so the offline scorecard works when logged in.
+- **README:** states honestly that the live link runs on deterministic AI fallbacks until LLM keys are added.
+- **Open:** (1) LLM keys. After adding them, check the model IDs exist (Groq `/openai/v1/models`, Gemini models list), confirm `/status` shows `ai.stats.ok > 0`, and measure the guard pass rate on real output (target at least 80%). (2) Verify push end to end in a normal window. (3) Playwright offline test. (4) Commits on 23-27 Dec.
+
 ## 2026-12-22 (night): All mandatory, good-to-have and bonus features live
 **Deployed:** `857b7dc`. CI is green: tests, evals, gitleaks, and the compose stack with failover.
 
