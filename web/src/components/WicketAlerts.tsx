@@ -36,7 +36,12 @@ export function WicketAlerts({ matchId }: { matchId: string }) {
         setNote('Notifications are blocked for this site. Allow them in your browser settings (private windows can’t receive them).');
         return;
       }
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey).buffer as ArrayBuffer });
+      setNote('Turning on wicket alerts…');
+      // Some browsers (or blocked push services) never answer: give up after 15 s with a clear message.
+      const sub = await Promise.race([
+        reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey).buffer as ArrayBuffer }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 15_000)),
+      ]);
       await api('/api/push/subscribe', { body: { matchId, subscription: sub.toJSON() } });
       setOn(true);
       setNote("You'll get a notification for every wicket.");

@@ -26,6 +26,10 @@ These logins are shared, so please sign up your own fan account for prediction a
 | 50 WebSocket clients | Fan-out p50 38 ms, p99 40 ms, every ball to every client |
 | 500 clients | p50 86 ms, p99 164 ms, 100% within 1 s, 0 missing; 100 reconnects replayed with 0 gaps |
 | 1000 clients (from one laptop) | p50 136 ms, p99 309 ms, 100% within 1 s, 0 missing; 200 reconnects replayed with 0 gaps |
+| AI on live output | Commentary: 57/59 lines pass the grounding guard (96.6%). Ask answers are LLM-phrased and grounded. Moderation blocks insults the blocklist doesn't catch ("you are blind and useless" gets 422). |
+| Voice (Whisper) | A spoken "Who is the top scorer?" is transcribed exactly and answered from the match data. |
+| Offline PWA | Signed in, network cut, page reloaded: the scoreboard and full scorecard still load, with an offline banner. |
+| Lighthouse (mobile) | Accessibility 100, SEO 100, Best Practices 96 |
 | Rolling deploy | Largest gap between balls 2.2 s, 0 seq holes |
 | Simulator leader `kill -9` | The follower takes over; worst-case gap about 2.8 s (less than 3 s). Proven by tests and a CI compose job. |
 
@@ -50,7 +54,11 @@ Latency is measured from the server's publish timestamp to the client receive ti
 | Bonus: voice "Ask the match" | Working. Chrome/Edge use the Web Speech API; other browsers record audio, which Whisper transcribes. | `web/src/components/AskPanel.tsx`, `server/src/routes/voice.ts` |
 | Extra: admin console, `/status` page, demo bots (labelled), AI evals, load test | Working | `/admin`, `/status`, `tests/` |
 
-**AI status on the live link:** the LLM layer (commentary wording, Ask phrasing, moderation stage 2, summaries, Whisper voice) runs on Groq, then Gemini, **once the API keys are configured**. Until then, the live link runs on the deterministic fallbacks: template commentary, template answers and blocklist moderation. These are correct by construction, and the [/status](https://dd4c7lc3oddv8.cloudfront.net/status) page shows which mode is active.
+**AI on the live link:**
+- **Models:** Groq `openai/gpt-oss-20b` writes commentary and checks chat (moderation); Groq `openai/gpt-oss-120b` writes Ask answers and innings summaries; Groq `whisper-large-v3-turbo` transcribes voice; Gemini `gemini-3.5-flash-lite` is the fallback.
+- **Real output:** **96.6% of the LLM commentary lines (57 of 59) passed the grounding guard.** The rest fell back to templates automatically.
+- **Without the LLM:** if a provider is down or over budget, templates and the blocklist keep every feature correct.
+- **Live view:** [/status](https://dd4c7lc3oddv8.cloudfront.net/status) shows the active models, call counts, guard rejections and the last provider error.
 
 ## Contract and interpretations
 
