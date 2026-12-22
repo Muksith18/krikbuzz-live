@@ -1,6 +1,7 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context';
+import { pushStats } from './push';
 
 const loop = monitorEventLoopDelay({ resolution: 20 });
 loop.enable();
@@ -41,6 +42,7 @@ export function systemRoutes(app: FastifyInstance, ctx: AppContext): void {
     hub: ctx.hub.stats,
     simulators: [...ctx.sims.values()].map((s) => s.status()),
     ai: { ...ctx.ai.status(), commentary: ctx.commentator.stats, ask: ctx.ask.stats },
+    push: pushStats,
     memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
   }));
 }

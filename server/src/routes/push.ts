@@ -75,13 +75,20 @@ export function pushRoutes(app: FastifyInstance, ctx: AppContext): void {
   });
 }
 
+/** Visible on /status so push delivery can be checked live. */
+export const pushStats = { wickets: 0, throttled: 0, sent: 0, failed: 0, lastError: null as string | null, lastSentAt: null as string | null };
+
 /** Leader-only: push a wicket alert to subscribers of the match (max one per 30 s). */
 export async function pushWicket(ctx: AppContext, ball: Ball): Promise<number> {
   if (!pushConfigured(ctx) || !ball.isWicket || !ball.wicket) return 0;
   const gate = await ctx.bus.rateReserve(`rl:push-wicket:${ball.matchId}`, String(ball.seq), 1, 30_000);
-  if (!gate.ok) return 0;
+  pushStats.wickets += 1;
+  if (!gate.ok) {
+    pushStats.throttled += 1;
+    return 0;
+  }
   const subs = await ctx.db.query<{ endpoint: string; p256dh: string; auth: string }>(
-    'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE match_id = $1 LIMIT 5000',
+    'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE match_id = $1 ORDER BY created_at DESC LIMIT 5000',
     [ball.matchId],
   );
   const payload = JSON.stringify({
@@ -99,10 +106,14 @@ export async function pushWicket(ctx: AppContext, ball: Ball): Promise<number> {
           sent += 1;
         } catch (err) {
           const code = (err as { statusCode?: number }).statusCode;
+          pushStats.failed += 1;
+          pushStats.lastError = `push service HTTP ${code ?? 'network'} at ${new Date().toISOString()}`;
           if (code === 404 || code === 410) await ctx.db.query('DELETE FROM push_subscriptions WHERE endpoint = $1', [s.endpoint]);
         }
       }),
     );
   }
+  pushStats.sent += sent;
+  if (sent) pushStats.lastSentAt = new Date().toISOString();
   return sent;
 }

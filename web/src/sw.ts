@@ -41,11 +41,15 @@ self.addEventListener('push', (event) => {
     data = { title: 'Krikbuzz Live', body: event.data?.text() };
   }
   event.waitUntil(
-    self.registration.showNotification(data.title ?? 'Krikbuzz Live', {
+    self.registration.showNotification(data.title ?? 'Krikbuzz Live', <NotificationOptions & { renotify: boolean }>{
       body: data.body,
-      icon: '/icon.svg',
-      badge: '/icon.svg',
+      // PNG, not SVG: some platforms (e.g. Windows) don't render SVG notification icons.
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
       tag: data.tag ?? 'krikbuzz',
+      // Same tag replaces the previous alert; renotify makes every new wicket pop up again.
+      renotify: true,
+      requireInteraction: false,
       data: { url: data.url ?? '/match/demo' },
     }),
   );
