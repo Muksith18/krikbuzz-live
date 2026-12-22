@@ -13,16 +13,25 @@ import type { Ball } from '@krikbuzz/shared';
 import type { AppContext } from '../context';
 import { HttpError, clientNetwork, optionalUser, parse, rateLimit } from '../http';
 
-const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /^web\.push\.apple\.com$/, /\.notify\.windows\.com$/, /^android\.googleapis\.com$/];
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /^web\.push\.apple\.com$/, /^[a-z0-9-]+\.notify\.windows\.com$/, /^android\.googleapis\.com$/];
 
-export function isAllowedEndpoint(endpoint: string): boolean {
+/**
+ * Returns the normalised endpoint if it is a real browser push service URL, else null.
+ * The RAW authority must already be a plain hostname (no %-escapes, backslashes, ports,
+ * credentials), so the validator and the HTTP client can never disagree about the host.
+ */
+export function normaliseEndpoint(endpoint: string): string | null {
+  if (!/^https:\/\/[a-z0-9.-]+\/[^\s\\]*$/i.test(endpoint)) return null;
   try {
     const u = new URL(endpoint);
-    return u.protocol === 'https:' && u.port === '' && !u.username && !u.password && PUSH_HOSTS.some((re) => re.test(u.hostname));
+    const ok = u.protocol === 'https:' && u.port === '' && !u.username && !u.password && PUSH_HOSTS.some((re) => re.test(u.hostname));
+    return ok ? u.href : null;
   } catch {
-    return false;
+    return null;
   }
 }
+
+export const isAllowedEndpoint = (endpoint: string) => normaliseEndpoint(endpoint) !== null;
 
 const subSchema = z.object({
   matchId: z.string().trim().min(1).max(40).catch('demo').default('demo'),
@@ -58,12 +67,13 @@ export function pushRoutes(app: FastifyInstance, ctx: AppContext): void {
     if (!pushConfigured(ctx)) throw new HttpError(503, 'PUSH_UNAVAILABLE', 'Push notifications are not configured');
     await rateLimit(ctx, `push:${clientNetwork(req)}`, 20, 60_000);
     const body = parse(subSchema, req.body);
-    if (!isAllowedEndpoint(body.subscription.endpoint)) throw new HttpError(400, 'INVALID_ENDPOINT', 'Not a browser push service endpoint');
+    const endpoint = normaliseEndpoint(body.subscription.endpoint);
+    if (!endpoint) throw new HttpError(400, 'INVALID_ENDPOINT', 'Not a browser push service endpoint');
     const user = await optionalUser(ctx, req);
     await ctx.db.query(
       `INSERT INTO push_subscriptions (endpoint, user_id, match_id, p256dh, auth) VALUES ($1,$2,$3,$4,$5)
        ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, match_id = EXCLUDED.match_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, created_at = now()`,
-      [body.subscription.endpoint, user?.id ?? null, body.matchId, body.subscription.keys.p256dh, body.subscription.keys.auth],
+      [endpoint, user?.id ?? null, body.matchId, body.subscription.keys.p256dh, body.subscription.keys.auth],
     );
     return reply.code(201).send({ ok: true });
   });
@@ -127,7 +137,10 @@ async function sendPage(ctx: AppContext, subs: Array<{ endpoint: string; p256dh:
     await Promise.all(
       subs.slice(i, i + 25).map(async (s) => {
         try {
-          await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 60, urgency: 'high', timeout: 5000 });
+          // Re-validate stored rows before every send (defence in depth against old/bad rows).
+          const endpoint = normaliseEndpoint(s.endpoint);
+          if (!endpoint) return;
+          await webpush.sendNotification({ endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 60, urgency: 'high', timeout: 5000 });
           sent += 1;
         } catch (err) {
           const code = (err as { statusCode?: number }).statusCode;
