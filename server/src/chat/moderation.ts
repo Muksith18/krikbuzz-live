@@ -6,6 +6,10 @@
  */
 import { AiGateway, parseJsonReply, SAFETY_BLOCKED } from '../ai/gateway';
 
+const KNOWN = ['insult', 'profanity', 'hate', 'threat', 'sexual', 'spam'];
+/** Anything promotional: links, domain-like tokens, phone numbers, handles, payment/contact asks. */
+const PROMO = /https?:|www|[a-z0-9-]+\s*\.\s*[a-z]{2,}|\d[\d\s-]{6,}\d|@[a-z0-9_]{3,}|\b(upi|paytm|gpay|whatsapp|telegram|dm me|follow me|subscribe|promo|discount|offer|earn|crypto|bet|betting|casino)\b/i;
+
 export type Verdict = { verdict: 'allow' } | { verdict: 'block'; category: string } | { verdict: 'unavailable' };
 
 const POLICY = `You moderate a live cricket fan chat. Decide if ONE message may be shown.
@@ -44,9 +48,10 @@ export async function moderateWithLlm(ai: AiGateway, text: string, timeoutMs = 8
   const j = parseJsonReply<{ allow?: boolean; category?: string }>(r.text);
   if (!j || typeof j.allow !== 'boolean') return { verdict: 'unavailable' };
   if (j.allow) return { verdict: 'allow' };
-  const category = (j.category ?? 'abuse').toLowerCase();
+  // allow=false always blocks; the category is only a label, validated against our list.
+  const category = typeof j.category === 'string' && KNOWN.includes(j.category.toLowerCase()) ? j.category.toLowerCase() : 'abuse';
   // 'spam' only counts when there is something to advertise (a link or domain); plain
   // repetitive messages are the rate limiter's job, never a moderation block.
-  if (category === 'spam' && !/https?:|www\.|\b[a-z0-9-]+\.(com|net|org|io|in|xyz|link|shop|app)\b/i.test(text)) return { verdict: 'allow' };
+  if (category === 'spam' && !PROMO.test(text.toLowerCase())) return { verdict: 'allow' };
   return { verdict: 'block', category };
 }

@@ -124,7 +124,9 @@ describe('contract: realtime (M3)', () => {
     clients.forEach((c) => sockets.push(c.sock));
     await Promise.all(clients.map((c) => c.open));
     await Promise.all(clients.map((c) => c.until(() => c.balls().length >= 3, 20_000)));
-    const target = clients[0].balls()[1].seq;
+    // A ball every client was already connected for (the latest first-ball across clients).
+    const target = Math.max(...clients.map((c) => c.balls()[0].seq)) + 1;
+    await Promise.all(clients.map((c) => c.until(() => c.balls().some((b) => b.seq >= target), 20_000)));
     const latencies: number[] = [];
     for (const c of clients) {
       const b = c.balls().find((x) => x.seq === target);
