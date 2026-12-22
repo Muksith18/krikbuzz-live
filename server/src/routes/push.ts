@@ -95,7 +95,8 @@ export async function pushWicket(ctx: AppContext, ball: Ball): Promise<number> {
       [ball.matchId, after],
     );
     subs.push(...page);
-    if (page.length < 1000) break;
+    // Hard bound per fan-out; overlapping fan-outs are already prevented by the 30 s gate above.
+    if (page.length < 1000 || subs.length >= 20_000) break;
     after = page[page.length - 1].endpoint;
   }
   const payload = JSON.stringify({
