@@ -54,10 +54,17 @@ interface Breaker {
 }
 
 export class AiGateway {
-  private breakers: Record<'groq' | 'gemini', Breaker> = {
-    groq: { failures: 0, openUntil: 0 },
-    gemini: { failures: 0, openUntil: 0 },
-  };
+  /** One breaker per (provider, purpose): Ask failures can never switch moderation off. */
+  private breakers = new Map<string, Breaker>();
+  private breaker(p: 'groq' | 'gemini', purpose: Purpose): Breaker {
+    const key = `${p}:${purpose}`;
+    let b = this.breakers.get(key);
+    if (!b) {
+      b = { failures: 0, openUntil: 0 };
+      this.breakers.set(key, b);
+    }
+    return b;
+  }
   private window = new Map<Purpose, number[]>();
   stats = { calls: 0, ok: 0, failed: 0, skippedBudget: 0, byProvider: { groq: 0, gemini: 0 } as Record<string, number> };
 
@@ -95,7 +102,7 @@ export class AiGateway {
     if (this.config.geminiApiKey) providers.push('gemini');
 
     for (const p of providers) {
-      const br = this.breakers[p];
+      const br = this.breaker(p, req.purpose);
       if (br.openUntil > Date.now()) continue;
       const started = Date.now();
       const model = this.modelFor(p, req.tier);
@@ -221,10 +228,7 @@ export class AiGateway {
     return {
       enabled: this.enabled,
       providers: { groq: !!this.config.groqApiKey, gemini: !!this.config.geminiApiKey },
-      breakers: {
-        groq: this.breakers.groq.openUntil > Date.now() ? 'open' : 'closed',
-        gemini: this.breakers.gemini.openUntil > Date.now() ? 'open' : 'closed',
-      },
+      openBreakers: [...this.breakers.entries()].filter(([, b]) => b.openUntil > Date.now()).map(([k]) => k),
       stats: this.stats,
     };
   }

@@ -7,10 +7,19 @@ import { ScorecardView } from '../components/ScorecardView';
 import { Announcer } from '../components/Announcer';
 import { ConnectionPill, EmptyState, ErrorState, Skeleton } from '../components/States';
 import { Tabs, TabPanel, type TabDef } from '../components/Tabs';
+import { PredictPanel } from '../components/PredictPanel';
+import { LeaderboardPanel } from '../components/LeaderboardPanel';
+import { ChatPanel } from '../components/ChatPanel';
+import { AskPanel } from '../components/AskPanel';
+import { SummaryCard } from '../components/SummaryCard';
 
 const TABS: TabDef[] = [
   { id: 'live', label: 'Live' },
   { id: 'scorecard', label: 'Scorecard' },
+  { id: 'predict', label: 'Predict' },
+  { id: 'table', label: 'Leaderboard' },
+  { id: 'chat', label: 'Chat' },
+  { id: 'ask', label: 'Ask' },
 ];
 
 export function Match() {
@@ -71,7 +80,22 @@ export function Match() {
 
       <Tabs tabs={TABS} active={tab} onChange={setTab} label="Match sections" />
       <TabPanel id="live" active={tab}>
-        <Feed balls={balls} />
+        <div className="space-y-4">
+          <SummaryCard matchId={id} subscribe={feed.subscribe} />
+          <Feed balls={balls} />
+        </div>
+      </TabPanel>
+      <TabPanel id="predict" active={tab}>
+        <PredictPanel matchId={id} summary={summary} subscribe={feed.subscribe} />
+      </TabPanel>
+      <TabPanel id="table" active={tab}>
+        <LeaderboardPanel matchId={id} subscribe={feed.subscribe} />
+      </TabPanel>
+      <TabPanel id="chat" active={tab}>
+        <ChatPanel matchId={id} subscribe={feed.subscribe} />
+      </TabPanel>
+      <TabPanel id="ask" active={tab}>
+        <AskPanel matchId={id} />
       </TabPanel>
       <TabPanel id="scorecard" active={tab}>
         <ScorecardView matchId={id} version={summary.lastSeq} />

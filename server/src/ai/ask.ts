@@ -257,7 +257,7 @@ export class AskService {
 
   constructor(private ai: AiGateway) {}
 
-  async answer(question: string, game: GameState | null, lastSeq: number): Promise<AskResponse> {
+  async answer(question: string, game: GameState | null, lastSeq: number, allowLlm = true): Promise<AskResponse> {
     this.stats.asked += 1;
     const refuse = (): AskResponse => {
       this.stats.refused += 1;
@@ -268,7 +268,7 @@ export class AskService {
     }
 
     let routed = route(question, game);
-    if (routed.intent === 'refuse' && routed.confidence < 0.5) {
+    if (routed.intent === 'refuse' && routed.confidence < 0.5 && allowLlm) {
       // Unsure: let the LLM pick from the SAME whitelist (or refuse).
       const r = await this.ai.complete({ purpose: 'intent', tier: 'fast', system: CLASSIFY_SYSTEM, user: JSON.stringify({ question }), json: true, maxTokens: 30, temperature: 0, timeoutMs: 2500 });
       const j = r ? parseJsonReply<{ intent?: string; n?: number | null }>(r.text) : null;
@@ -292,11 +292,14 @@ export class AskService {
     const scope = `In game ${game.gameNo}, innings ${inn.innings}: `;
     let text = scope + built.template;
 
-    const phrased = await this.ai.complete({
+    const phrased = !allowLlm ? null : await this.ai.complete({
       purpose: 'ask',
       tier: 'smart',
       system: PHRASE_SYSTEM,
-      user: JSON.stringify({ question, facts: built.facts, draft: built.template }),
+      // The fan's raw question is deliberately NOT sent: the phrasing depends only on the
+      // routed intent + computed facts, so nothing a user types can steer (or poison the
+      // cache of) another fan's answer.
+      user: JSON.stringify({ intent: routed.intent, facts: built.facts, draft: built.template }),
       maxTokens: 120,
       temperature: 0.5,
       timeoutMs: 6000,

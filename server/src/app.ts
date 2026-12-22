@@ -32,6 +32,7 @@ import { Commentator } from './ai/commentary';
 import { buildInningsSummary } from './ai/summary';
 import { templateLine } from './ai/templates';
 import { askRoutes } from './routes/ask';
+import { botsAfterBall } from './bots';
 import { leaderboard, scoreAfterBall } from './predictions/service';
 
 export interface BuiltApp {
@@ -105,6 +106,9 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
         const { rows } = await leaderboard(db, ball.matchId, { scope: 'all', gameNo: ball.gameNo, limit: 20 });
         await hub.broadcast(ball.matchId, { type: 'leaderboard', matchId: ball.matchId, leaderboard: rows });
       }
+
+      // Labelled demo bots: predict the next over, one chat line per over.
+      await botsAfterBall(ctx, ball, after);
 
       // G2: innings summary when an innings ends (written once per innings).
       const inn = after.innings[ball.innings - 1];

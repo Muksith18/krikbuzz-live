@@ -13,6 +13,7 @@
  * Fail any check -> the caller uses the deterministic template instead.
  */
 import { ROSTER_NAMES } from '../cricket/players';
+import { checkBlocklist } from '../chat/blocklist';
 
 export interface GuardFacts {
   numbers: number[];
@@ -117,7 +118,10 @@ const RE = {
 export function groundingGuard(text: string, facts: GuardFacts, _mode: 'ball' | 'facts'): GuardResult {
   if (!text || !text.trim()) return { ok: false, reason: 'empty' };
   if (text.length > 600) return { ok: false, reason: 'too long' };
-  if (/https?:\/\/|<[a-z]/i.test(text)) return { ok: false, reason: 'link or markup' };
+  if (/https?:\/\/|<[a-z]|\bwww\.|\b[a-z0-9-]+\.(com|net|org|io|in|ai|co|xyz|ly|gg|me|app|dev|link|site|top)\b/i.test(text)) {
+    return { ok: false, reason: 'link or markup' };
+  }
+  if (checkBlocklist(text).blocked) return { ok: false, reason: 'abusive language' };
 
   for (const n of extractNumbers(text)) {
     if (!numberAllowed(n, facts.numbers)) return { ok: false, reason: `number ${n} not in facts` };

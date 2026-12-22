@@ -20,7 +20,10 @@ export function askRoutes(app: FastifyInstance, ctx: AppContext): void {
       balls = await gameBalls(ctx.db, row.id, gameNo);
     }
     const game = balls.length ? foldGame(row.id, gameNo, balls) : null;
-    return ctx.ask.answer(question, game, balls.length ? balls[balls.length - 1].seq : row.last_seq);
+    // Per-network LLM allowance (well below the shared budget). Past it, answers are
+    // the deterministic templates: still correct, never a 429.
+    const llm = await ctx.bus.rateReserve(`rl:ask-llm:${clientNetwork(req)}`, `${Date.now()}-${Math.random()}`, 5, 60_000);
+    return ctx.ask.answer(question, game, balls.length ? balls[balls.length - 1].seq : row.last_seq, llm.ok);
   });
 
   app.get<{ Params: { id: string } }>('/api/matches/:id/summaries', async (req) => {
