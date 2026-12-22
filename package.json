@@ -1,0 +1,29 @@
+{
+  "name": "krikbuzz-live",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Krikbuzz Live: a real-time cricket match centre with grounded AI",
+  "packageManager": "pnpm@10.28.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel -r dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:contract": "vitest run --config tests/vitest.contract.config.ts",
+    "test:load": "tsx tests/load/ws-load.ts",
+    "test:evals": "vitest run --config tests/vitest.evals.config.ts",
+    "start": "node server/dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.7",
+    "ws": "^8.23.4"
+  }
+}
