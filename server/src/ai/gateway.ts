@@ -128,7 +128,9 @@ export class AiGateway {
         }
         this.stats.failed += 1;
         // Surfaced on /status so a retired model or bad key is visible immediately.
-        this.lastError = `${p}/${model}: ${err instanceof Error ? err.message : 'error'} at ${new Date().toISOString()}`;
+        // Fixed classification only (never raw exception text).
+        const reason = err instanceof ProviderError ? `HTTP ${err.status}` : err instanceof Error && err.name === 'AbortError' ? 'timeout' : 'network error';
+        this.lastError = `${p}/${model}: ${reason} at ${new Date().toISOString()}`;
         this.record(req.purpose, p, model, Date.now() - started, false);
       }
     }
