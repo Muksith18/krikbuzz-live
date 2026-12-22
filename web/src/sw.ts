@@ -45,7 +45,8 @@ self.addEventListener('push', (event) => {
       body: data.body,
       // PNG, not SVG: some platforms (e.g. Windows) don't render SVG notification icons.
       icon: '/icon-192.png',
-      badge: '/icon-192.png',
+      // Android badges must be white on transparent (it shows as a grey square otherwise).
+      badge: '/badge-96.png',
       tag: data.tag ?? 'krikbuzz',
       // Same tag replaces the previous alert; renotify makes every new wicket pop up again.
       renotify: true,

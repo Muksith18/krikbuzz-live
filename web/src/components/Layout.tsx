@@ -17,7 +17,7 @@ export function Layout({ children }: { children: ReactNode }) {
   }, [location.pathname]);
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-5xl flex-col px-3 pb-10 sm:px-5">
+    <div className="mx-auto flex min-h-dvh max-w-5xl flex-col px-3 pb-24 sm:px-5 sm:pb-10">
       <a href="#main" className="skip-link">
         Skip to content
       </a>

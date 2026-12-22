@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useMatchFeed } from '../hooks/useMatchFeed';
 import { Scorebug } from '../components/Scorebug';
@@ -6,7 +6,7 @@ import { Feed } from '../components/Feed';
 import { ScorecardView } from '../components/ScorecardView';
 import { Announcer } from '../components/Announcer';
 import { ConnectionPill, EmptyState, ErrorState, Skeleton } from '../components/States';
-import { Tabs, TabPanel, type TabDef } from '../components/Tabs';
+import { Tabs, TabPanel, TAB_ICONS, type TabDef } from '../components/Tabs';
 import { PredictPanel } from '../components/PredictPanel';
 import { LeaderboardPanel } from '../components/LeaderboardPanel';
 import { ChatPanel } from '../components/ChatPanel';
@@ -15,12 +15,12 @@ import { SummaryCard } from '../components/SummaryCard';
 import { WicketAlerts } from '../components/WicketAlerts';
 
 const TABS: TabDef[] = [
-  { id: 'live', label: 'Live' },
-  { id: 'scorecard', label: 'Scorecard' },
-  { id: 'predict', label: 'Predict' },
-  { id: 'table', label: 'Leaderboard' },
-  { id: 'chat', label: 'Chat' },
-  { id: 'ask', label: 'Ask' },
+  { id: 'live', label: 'Live', icon: TAB_ICONS.live },
+  { id: 'scorecard', label: 'Scorecard', short: 'Card', icon: TAB_ICONS.scorecard },
+  { id: 'predict', label: 'Predict', icon: TAB_ICONS.predict },
+  { id: 'table', label: 'Leaderboard', short: 'Table', icon: TAB_ICONS.table },
+  { id: 'chat', label: 'Chat', icon: TAB_ICONS.chat },
+  { id: 'ask', label: 'Ask', icon: TAB_ICONS.ask },
 ];
 
 export function Match() {
@@ -28,6 +28,14 @@ export function Match() {
   const feed = useMatchFeed(id);
   const [tab, setTab] = useState('live');
   const { summary, balls } = feed;
+
+  // The 'caught up' note is a short toast: it disappears by itself after 5 seconds.
+  const { caughtUp, dismissCaughtUp } = feed;
+  useEffect(() => {
+    if (caughtUp === null) return;
+    const t = setTimeout(dismissCaughtUp, 5000);
+    return () => clearTimeout(t);
+  }, [caughtUp, dismissCaughtUp]);
 
   if (feed.error && !summary) {
     return (
@@ -49,10 +57,10 @@ export function Match() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-score text-2xl font-semibold text-haze">{summary.title}</h1>
-        <div className="flex items-center gap-2">
+    <div className="space-y-3 sm:space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="min-w-0 truncate font-score text-lg font-semibold text-haze sm:text-2xl">{summary.title}</h1>
+        <div className="flex shrink-0 items-center gap-2">
           <ConnectionPill state={feed.conn} fans={feed.fans} />
           {summary.status === 'live' && <WicketAlerts matchId={id} />}
         </div>
@@ -67,8 +75,8 @@ export function Match() {
               : 'Catching up on missed balls…'}
         </p>
       )}
-      {feed.caughtUp !== null && feed.conn === 'live' && (
-        <p role="status" className="flex items-center justify-between gap-2 rounded-lg bg-turf/20 px-3 py-2 text-sm text-turf-ink">
+      {feed.caughtUp !== null && feed.caughtUp >= 3 && feed.conn === 'live' && (
+        <p role="status" className="flex items-center justify-between gap-2 rounded-lg bg-turf/20 px-3 py-1 text-sm text-turf-ink">
           Caught up on {feed.caughtUp} ball{feed.caughtUp === 1 ? '' : 's'} you missed.
           <button type="button" onClick={feed.dismissCaughtUp} className="min-h-11 rounded px-2 underline underline-offset-4">
             Dismiss

@@ -62,7 +62,7 @@ export function pushRoutes(app: FastifyInstance, ctx: AppContext): void {
     const user = await optionalUser(ctx, req);
     await ctx.db.query(
       `INSERT INTO push_subscriptions (endpoint, user_id, match_id, p256dh, auth) VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, match_id = EXCLUDED.match_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth`,
+       ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, match_id = EXCLUDED.match_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, created_at = now()`,
       [body.subscription.endpoint, user?.id ?? null, body.matchId, body.subscription.keys.p256dh, body.subscription.keys.auth],
     );
     return reply.code(201).send({ ok: true });
@@ -87,10 +87,17 @@ export async function pushWicket(ctx: AppContext, ball: Ball): Promise<number> {
     pushStats.throttled += 1;
     return 0;
   }
-  const subs = await ctx.db.query<{ endpoint: string; p256dh: string; auth: string }>(
-    'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE match_id = $1 ORDER BY created_at DESC LIMIT 5000',
-    [ball.matchId],
-  );
+  // Page through ALL subscriptions (keyset on endpoint), so nobody is dropped by a LIMIT.
+  const subs: Array<{ endpoint: string; p256dh: string; auth: string }> = [];
+  for (let after = ''; ; ) {
+    const page = await ctx.db.query<{ endpoint: string; p256dh: string; auth: string }>(
+      'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE match_id = $1 AND endpoint > $2 ORDER BY endpoint LIMIT 1000',
+      [ball.matchId, after],
+    );
+    subs.push(...page);
+    if (page.length < 1000) break;
+    after = page[page.length - 1].endpoint;
+  }
   const payload = JSON.stringify({
     title: `Wicket! ${ball.battingTeam} ${ball.score.runs}/${ball.score.wickets}`,
     body: `${ball.wicket.playerOut} is out (${ball.wicket.kind}), bowled by ${ball.bowler}. ${ball.score.overs} overs.`,

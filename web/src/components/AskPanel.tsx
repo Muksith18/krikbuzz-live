@@ -144,7 +144,14 @@ export function AskPanel({ matchId }: { matchId: string }) {
             aria-label={listening ? 'Stop listening' : 'Ask with your voice'}
             className={`min-h-11 min-w-11 rounded-lg border px-3 ${listening ? 'live-dot border-leather bg-leather text-white' : 'border-line bg-stand'}`}
           >
-            <span aria-hidden="true">{listening ? '■' : '🎤'}</span>
+            {listening ? (
+              <span aria-hidden="true">■</span>
+            ) : (
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="mx-auto">
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+              </svg>
+            )}
           </button>
         )}
         <button type="submit" disabled={busy || !question.trim()} className="min-h-11 rounded-lg bg-floodlight px-4 font-semibold text-night disabled:opacity-50">

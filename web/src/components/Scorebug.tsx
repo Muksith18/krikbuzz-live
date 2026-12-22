@@ -27,7 +27,7 @@ export function Scorebug({ summary, balls }: { summary: MatchSummary; balls: Bal
     <section aria-label="Scoreboard" className="overflow-hidden rounded-2xl bg-stand">
       <div className="flex items-stretch">
         <div className="flex w-2 shrink-0 bg-turf" aria-hidden="true" />
-        <div className="flex-1 p-4 sm:p-5">
+        <div className="min-w-0 flex-1 p-3 sm:p-5">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="font-score text-xl font-semibold leading-tight sm:text-2xl">{last.battingTeam}</h2>
             <span className="text-sm text-haze">
@@ -35,7 +35,7 @@ export function Scorebug({ summary, balls }: { summary: MatchSummary; balls: Bal
             </span>
           </div>
           <p className="mt-1 flex items-baseline gap-3">
-            <span className="font-score text-6xl font-bold leading-none tabular sm:text-7xl" aria-label={`${score.runs} for ${score.wickets}`}>
+            <span className="font-score text-5xl font-bold leading-none tabular sm:text-7xl" aria-label={`${score.runs} for ${score.wickets}`}>
               {score.runs}
               <span className="text-haze">/</span>
               {score.wickets}
@@ -73,13 +73,18 @@ export function Scorebug({ summary, balls }: { summary: MatchSummary; balls: Bal
           )}
         </div>
       </div>
-      <div className="border-t border-line bg-stand-2/60 px-4 py-3 sm:px-5">
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="text-sm text-haze">Over {last.over}</h3>
-          <p className="text-sm">
-            <span className="text-haze">Striker</span> <span className="font-semibold">{last.isWicket ? '—' : last.batter}</span>
-            <span className="mx-2 text-line">|</span>
-            <span className="text-haze">Bowler</span> <span className="font-semibold">{last.bowler}</span>
+      <div className="border-t border-line bg-stand-2/60 px-3 py-2.5 sm:px-5 sm:py-3">
+        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+          <h3 className="text-sm text-haze">This over (over {last.over})</h3>
+          <p className="flex min-w-0 gap-3 text-sm">
+            <span className="min-w-0 truncate">
+              <span className="text-haze">Bat </span>
+              <span className="font-semibold">{last.isWicket ? 'new batter' : last.batter}</span>
+            </span>
+            <span className="min-w-0 truncate">
+              <span className="text-haze">Bowl </span>
+              <span className="font-semibold">{last.bowler}</span>
+            </span>
           </p>
         </div>
         <ol className="mt-2 flex flex-wrap items-center gap-2" aria-label={`This over: ${thisOver.length} deliveries`}>
