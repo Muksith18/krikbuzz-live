@@ -41,7 +41,7 @@ export function Match() {
     return (
       <div className="space-y-4" aria-busy="true">
         <h1 className="sr-only">Loading match</h1>
-        <Skeleton className="h-52" />
+        <Skeleton className="h-[19rem]" />
         <Skeleton className="h-11 w-2/3" />
         <Skeleton className="h-64" />
       </div>

@@ -38,10 +38,11 @@ export function useMatchFeed(matchId: string) {
       try {
         const s = await api<MatchSummary>(`/api/matches/${encodeURIComponent(matchId)}`);
         if (cancelled) return;
-        setSummary(s);
         const since = Math.max(0, s.lastSeq - 300);
         const { balls: recent } = await api<{ balls: Ball[] }>(`/api/matches/${encodeURIComponent(matchId)}/balls?since=${since}`);
         if (cancelled) return;
+        // Set summary and balls together: one render, no intermediate layout (avoids layout shift).
+        setSummary(s);
         setBalls(recent.slice(-KEEP));
         const last = recent.length ? recent[recent.length - 1].seq : s.lastSeq;
 

@@ -1,0 +1,14 @@
+# Krikbuzz Live
+
+> A real-time cricket match centre with an always-live simulated T20 match (`demo`), predictions, fan chat and an AI that answers only from the match's own data.
+
+## API
+- [Health](/api/health): `{"status":"ok"}`
+- [Matches](/api/matches): list of matches, `demo` first
+- Balls: `GET /api/matches/{id}/balls?since={seq}` returns every ball after `seq`
+- Scorecard: `GET /api/matches/{id}/scorecard`
+- Ask the match: `POST /api/matches/{id}/ask` with `{"question": "..."}`
+- WebSocket: `/ws?matchId={id}&since={seq}` (every delivery is `{"type":"ball","seq":n,...}`)
+
+## Source
+- [GitHub](https://github.com/Muksith18/krikbuzz-live)
