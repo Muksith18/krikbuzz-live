@@ -23,8 +23,9 @@ registerRoute(new NavigationRoute(createHandlerBoundToURL('/index.html'), { deny
 registerRoute(
   ({ url, request }) =>
     request.method === 'GET' &&
+    !request.headers.has('authorization') && // never cache per-user responses
     url.origin === self.location.origin &&
-    /^\/api\/matches(\/[^/]+(\/(balls|scorecard|summaries|leaderboard))?)?$/.test(url.pathname),
+    /^\/api\/matches(\/[^/]+(\/(balls|scorecard|summaries))?)?$/.test(url.pathname),
   new NetworkFirst({
     cacheName: 'kb-api',
     networkTimeoutSeconds: 4,

@@ -6,7 +6,7 @@
 import type { FastifyInstance } from 'fastify';
 import { foldGame } from '../cricket/game';
 import type { AppContext } from '../context';
-import { HttpError, rateLimit, requireUser } from '../http';
+import { HttpError, clientNetwork, rateLimit, requireUser } from '../http';
 import { gameBalls } from '../matches/repo';
 import { requireMatch } from './matches';
 
@@ -17,6 +17,8 @@ export function voiceRoutes(app: FastifyInstance, ctx: AppContext): void {
     const user = await requireUser(ctx, req);
     if (!ctx.config.groqApiKey) throw new HttpError(503, 'VOICE_UNAVAILABLE', 'Voice questions are not configured; type your question instead');
     await rateLimit(ctx, `voice:${user.id}`, 5, 60_000, 'At most 5 voice questions a minute');
+    await rateLimit(ctx, `voice-ip:${clientNetwork(req)}`, 10, 60_000, 'Too many voice questions from this network');
+    await rateLimit(ctx, 'voice-global', 60, 60_000, 'Voice questions are busy right now; type your question instead');
     const row = await requireMatch(ctx, req.params.id);
     if (!req.isMultipart()) throw new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Send the audio as multipart/form-data');
     const file = await req.file({ limits: { fileSize: 1024 * 1024, files: 1 } });
@@ -52,7 +54,8 @@ export function voiceRoutes(app: FastifyInstance, ctx: AppContext): void {
 
     const balls = await gameBalls(ctx.db, row.id, row.current_game_no);
     const game = balls.length ? foldGame(row.id, row.current_game_no, balls) : null;
-    const answer = await ctx.ask.answer(transcript, game, balls.length ? balls[balls.length - 1].seq : row.last_seq);
+    const llm = await ctx.bus.rateReserve(`rl:ask-llm:${clientNetwork(req)}`, `${Date.now()}-${Math.random()}`, 5, 60_000);
+    const answer = await ctx.ask.answer(transcript, game, balls.length ? balls[balls.length - 1].seq : row.last_seq, llm.ok);
     return { transcript, ...answer };
   });
 }

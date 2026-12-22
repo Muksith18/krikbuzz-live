@@ -1,4 +1,8 @@
 /** Admin-only endpoints for the admin console: moderation log, audit log, mute/unmute. */
+function redact(text: string): string {
+  return text.length <= 4 ? '****' : `${text.slice(0, 3)}… (${text.length} chars)`;
+}
+
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../context';
@@ -12,7 +16,8 @@ export function adminRoutes(app: FastifyInstance, ctx: AppContext): void {
       `SELECT m.id, m.match_id AS "matchId", m.user_id AS "userId", u.name, m.text, m.stage, m.reason, m.created_at AS "createdAt"
          FROM moderation_log m LEFT JOIN users u ON u.id = m.user_id ORDER BY m.id DESC LIMIT 100`,
     );
-    return { entries: rows };
+    // The demo admin login is public, so blocked text is redacted (enough to judge, not to read).
+    return { entries: rows.map((r) => ({ ...r, text: redact(String(r.text)) })) };
   });
 
   app.get('/api/admin/audit', async (req) => {

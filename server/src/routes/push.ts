@@ -18,7 +18,7 @@ const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla
 export function isAllowedEndpoint(endpoint: string): boolean {
   try {
     const u = new URL(endpoint);
-    return u.protocol === 'https:' && PUSH_HOSTS.some((re) => re.test(u.hostname));
+    return u.protocol === 'https:' && u.port === '' && !u.username && !u.password && PUSH_HOSTS.some((re) => re.test(u.hostname));
   } catch {
     return false;
   }
@@ -28,7 +28,20 @@ const subSchema = z.object({
   matchId: z.string().trim().min(1).max(40).catch('demo').default('demo'),
   subscription: z.object({
     endpoint: z.string().url().max(1000),
-    keys: z.object({ p256dh: z.string().min(10).max(200), auth: z.string().min(8).max(100) }),
+    keys: z.object({
+      // Uncompressed P-256 public key (65 bytes, 0x04 prefix) and a 16-byte auth secret.
+      p256dh: z
+        .string()
+        .max(200)
+        .refine((s) => {
+          const b = Buffer.from(s, 'base64url');
+          return b.length === 65 && b[0] === 4;
+        }, 'invalid p256dh'),
+      auth: z
+        .string()
+        .max(100)
+        .refine((s) => Buffer.from(s, 'base64url').length === 16, 'invalid auth'),
+    }),
   }),
 });
 
@@ -82,7 +95,7 @@ export async function pushWicket(ctx: AppContext, ball: Ball): Promise<number> {
     await Promise.all(
       subs.slice(i, i + 25).map(async (s) => {
         try {
-          await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 60, urgency: 'high' });
+          await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 60, urgency: 'high', timeout: 5000 });
           sent += 1;
         } catch (err) {
           const code = (err as { statusCode?: number }).statusCode;
