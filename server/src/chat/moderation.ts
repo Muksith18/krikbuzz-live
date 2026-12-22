@@ -52,6 +52,9 @@ export async function moderateWithLlm(ai: AiGateway, text: string, timeoutMs = 8
   const category = typeof j.category === 'string' && KNOWN.includes(j.category.toLowerCase()) ? j.category.toLowerCase() : 'abuse';
   // 'spam' only counts when there is something to advertise (a link or domain); plain
   // repetitive messages are the rate limiter's job, never a moderation block.
-  if (category === 'spam' && !PROMO.test(text.toLowerCase())) return { verdict: 'allow' };
+  // Override only for a narrow, positively harmless shape: short, plain ASCII words and
+  // digits (e.g. "test 1", "msg 3", "contract message 4") with nothing promotional.
+  const harmless = /^[a-z0-9 ,!?'-]{1,60}$/i.test(text.trim()) && !PROMO.test(text.toLowerCase());
+  if (category === 'spam' && harmless) return { verdict: 'allow' };
   return { verdict: 'block', category };
 }

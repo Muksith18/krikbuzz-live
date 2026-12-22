@@ -25,6 +25,7 @@ These logins are shared, so please sign up your own fan account for prediction a
 | Contract suite (`pnpm test:contract`) | 10/10 pass. It also runs every 30 minutes as the live-smoke workflow. |
 | 50 WebSocket clients | Fan-out p50 38 ms, p99 40 ms, every ball to every client |
 | 500 clients | p50 86 ms, p99 164 ms, 100% within 1 s, 0 missing; 100 reconnects replayed with 0 gaps |
+| 50 clients, from inside AWS | p50 11 ms, p99 16 ms, every ball to every client; 10 reconnects replayed with 0 gaps |
 | 1000 clients, from inside AWS (same region, through the public CloudFront URL) | p50 75 ms, p99 174 ms, max 214 ms, 100% within 1 s, 0 missing; 200 reconnects replayed with 0 gaps |
 | 1000 clients (from one laptop) | p50 136 ms, p99 309 ms, 100% within 1 s, 0 missing; 200 reconnects replayed with 0 gaps |
 | AI on live output | Commentary: 57/59 lines pass the grounding guard (96.6%). Ask answers are LLM-phrased and grounded. Moderation blocks insults the blocklist doesn't catch ("you are blind and useless" gets 422). |
