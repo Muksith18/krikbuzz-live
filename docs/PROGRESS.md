@@ -2,6 +2,35 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-22 (night): All mandatory, good-to-have and bonus features live
+**Deployed:** `857b7dc`. CI is green: tests, evals, gitleaks, and the compose stack with failover.
+
+**Done since the day-1 gate**
+- AI:
+  - `groundingGuard`
+  - commentary pre-generated per over, cached by ball signature
+  - Ask: router, then facts, then template, then guarded LLM phrasing
+  - G2 innings summaries
+  - 106 evals
+- UI: Predict, Leaderboard, Chat and Ask tabs (voice and read-aloud); summary card; admin console; `/status`.
+- Bonus:
+  - Web Push for wickets (VAPID, SSRF-safe endpoints)
+  - PWA (offline scorecard)
+  - voice Ask (Web Speech API, or the Whisper fallback)
+- Labelled demo bots. Security review findings fixed (see the commits).
+- Docs: README, ARCHITECTURE, WALKTHROUGH, SUBMISSION draft; live-smoke workflow every 30 minutes.
+
+**Live measurements**
+- Contract suite: 10/10.
+- 50 clients: p50 38 ms.
+- 500 clients: p99 164 ms.
+- 1000 clients: p99 309 ms, 100% of balls within 1 s, 0 missing; reconnect replay had 0 gaps.
+
+**Next**
+- **The user adds `GROQ_API_KEY` and `GEMINI_API_KEY` to SSM**, then redeploy (`scripts/deploy.ps1`). Then verify that AI commentary, Ask phrasing and moderation stage 2 work live, and update the README.
+- Lighthouse and axe pass on mobile; Playwright smoke flows (signup, predict, chat, ask, offline).
+- Daily commits through 27 Dec. Walkthrough rehearsals.
+
 ## 2026-12-22 (evening): Day-1 gate passed live
 **Live URL:** https://dd4c7lc3oddv8.cloudfront.net (CloudFormation stack `krikbuzz-live`, ap-south-1b, instance i-0a83c95c4453b7366)
 
