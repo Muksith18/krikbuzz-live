@@ -2,6 +2,18 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-22 (end of day): quota-safe AI, deployed `ecaca83`
+- **Found:** Groq's free tier is **100 requests per day per model**. Commentary had used up `gpt-oss-20b` within hours, and moderation shared that model.
+- **Fixed:**
+  - per-purpose provider chains (commentary uses Gemini first; moderation uses `gpt-oss-safeguard-20b`; Ask and summaries use `gpt-oss-120b`);
+  - Redis daily caps per model, with a moderation reserve that rejected requests can't use up;
+  - 429 back-off that honours the provider's reset headers;
+  - AI commentary and demo bots only while fans are watching;
+  - **a stricter local filter whenever the AI moderator is unavailable.**
+- **Found by the live contract suite:** the safety model labelled "contract message 3" as spam. Spam now means links and ads only, and plain test-like messages are allowed.
+- **Load from inside AWS (through CloudFront):** 50 clients p99 16 ms; 1000 clients p99 174 ms; 100% of balls within 1 s; replay had 0 gaps. Local runs from the dev laptop were slow because of the laptop's own network (1 s+ connect times), not the server.
+- **To do:** commit on 23-27 Dec; test push in a real Chrome window (see below); rehearse the walkthrough; submit by 8 PM on 27 Dec.
+
 ## 2026-12-22 (after the keys were added): AI live, deployed `8dbac2d`
 **Fixed:** the configured LLM IDs had been retired by the providers (llama-3.x and gemini-2.0-flash-lite returned 404). Switched to Groq `openai/gpt-oss-20b` (fast) and `openai/gpt-oss-120b` (smart) with low reasoning effort, and Gemini `gemini-3.5-flash-lite` (low thinking) as the fallback. `/status` now shows the model names and a classified last error.
 
