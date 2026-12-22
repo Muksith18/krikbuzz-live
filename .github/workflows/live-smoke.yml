@@ -1,0 +1,28 @@
+name: Live smoke
+
+# Every 30 minutes, run the contract suite against the LIVE link (writes go to the
+# hidden `smoke` match; `demo` is only read). A failure emails the repo owner.
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Contract tests against the live URL
+        env:
+          TARGET_URL: https://dd4c7lc3oddv8.cloudfront.net
+        run: pnpm test:contract
