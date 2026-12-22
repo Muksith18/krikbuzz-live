@@ -21,6 +21,7 @@ These logins are shared, so please sign up your own fan account for prediction a
 
 | Check | Result |
 |---|---|
+| History retention | Current + previous game of `demo` (about 1,000 balls). `GET /balls?since=0` returns all of it, ending at the live head. Older reconnects get `resync`. |
 | Contract suite (`pnpm test:contract`) | 10/10 pass. It also runs every 30 minutes as the live-smoke workflow. |
 | 50 WebSocket clients | Fan-out p50 38 ms, p99 40 ms, every ball to every client |
 | 500 clients | p50 86 ms, p99 164 ms, 100% within 1 s, 0 missing; 100 reconnects replayed with 0 gaps |
@@ -49,7 +50,7 @@ Latency is measured from the server's publish timestamp to the client receive ti
 | Bonus: voice "Ask the match" | Working. Chrome/Edge use the Web Speech API; other browsers record audio, which Whisper transcribes. | `web/src/components/AskPanel.tsx`, `server/src/routes/voice.ts` |
 | Extra: admin console, `/status` page, demo bots (labelled), AI evals, load test | Working | `/admin`, `/status`, `tests/` |
 
-The LLM parts (commentary wording, Ask phrasing, moderation stage 2, summaries, Whisper) use Groq, then Gemini, when keys are configured. Without keys, deterministic templates and the blocklist keep every feature working and correct.
+**AI status on the live link:** the LLM layer (commentary wording, Ask phrasing, moderation stage 2, summaries, Whisper voice) runs on Groq, then Gemini, **once the API keys are configured**. Until then, the live link runs on the deterministic fallbacks: template commentary, template answers and blocklist moderation. These are correct by construction, and the [/status](https://dd4c7lc3oddv8.cloudfront.net/status) page shows which mode is active.
 
 ## Contract and interpretations
 

@@ -45,6 +45,14 @@ export function simulateRoutes(app: FastifyInstance, ctx: AppContext): void {
     const isDemo = row.id === 'demo';
     const action = body.action ?? 'step';
 
+    // The admin test login is public, so on the always-live `demo` match the actions that
+    // could stop the feed (pause/stop) or wipe in-flight predictions (reset) are accepted
+    // but not applied. They work on the hidden `smoke` match. Speed changes auto-revert.
+    if (isDemo && ['pause', 'stop', 'reset'].includes(action)) {
+      await ctx.db.query('INSERT INTO audit_log (user_id, action, detail) VALUES ($1, $2, $3)', [admin.id, `simulate:${action}:ignored`, JSON.stringify({ matchId: row.id })]);
+      return { ok: true, matchId: row.id, action, applied: false, note: `"${action}" is disabled on the always-live demo match; try it on "smoke"` };
+    }
+
     let cmd: SimControl;
     if (action === 'start' || action === 'resume') {
       cmd = { action: 'resume' };
@@ -54,7 +62,7 @@ export function simulateRoutes(app: FastifyInstance, ctx: AppContext): void {
       const max = isDemo ? 30_000 : 10 * 60_000;
       cmd = { action: 'pause', pauseMs: Math.min(body.durationMs ?? max, max) };
     } else if (action === 'speed') {
-      cmd = { action: 'speed', intervalMs: Math.min(2200, Math.max(500, body.intervalMs ?? 2200)) };
+      cmd = { action: 'speed', intervalMs: Math.min(2200, Math.max(500, body.intervalMs ?? 2200)), revertAfterMs: isDemo ? 60_000 : undefined };
     } else if (action === 'reset') {
       if (isDemo) await rateLimit(ctx, `sim-reset:${row.id}`, 1, 10 * 60_000, 'The demo can be reset once every 10 minutes');
       cmd = { action: 'reset' };

@@ -20,10 +20,10 @@ precacheAndRoute(self.__WB_MANIFEST);
 // SPA navigation works offline; API and WebSocket paths are never served from the shell.
 registerRoute(new NavigationRoute(createHandlerBoundToURL('/index.html'), { denylist: [/^\/api\//, /^\/ws/] }));
 
+// Only paths whose response is identical for every user are cached (never leaderboard/me/chat).
 registerRoute(
   ({ url, request }) =>
     request.method === 'GET' &&
-    !request.headers.has('authorization') && // never cache per-user responses
     url.origin === self.location.origin &&
     /^\/api\/matches(\/[^/]+(\/(balls|scorecard|summaries))?)?$/.test(url.pathname),
   new NetworkFirst({

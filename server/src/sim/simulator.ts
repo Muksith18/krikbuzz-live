@@ -61,6 +61,7 @@ export class Simulator {
   /** Admin controls (leader-local; demo auto-resumes after a pause). */
   private pausedUntil = 0;
   private intervalMs: number;
+  private speedRevert: NodeJS.Timeout | null = null;
   /** Largest gap observed between two consecutive balls (watchdog, shown on /status). */
   lastGapMs = 0;
   maxGapMs = 0;
@@ -321,6 +322,11 @@ export class Simulator {
         break;
       case 'speed':
         this.intervalMs = cmd.intervalMs;
+        if (cmd.revertAfterMs) {
+          if (this.speedRevert) clearTimeout(this.speedRevert);
+          this.speedRevert = setTimeout(() => (this.intervalMs = this.deps.intervalMs), cmd.revertAfterMs);
+          this.speedRevert.unref();
+        }
         this.nextDue = Math.min(this.nextDue, Date.now() + this.intervalMs);
         this.schedule();
         break;
@@ -370,6 +376,6 @@ export class Simulator {
 export type SimControl =
   | { action: 'pause'; pauseMs: number }
   | { action: 'resume' }
-  | { action: 'speed'; intervalMs: number }
+  | { action: 'speed'; intervalMs: number; revertAfterMs?: number }
   | { action: 'step'; count: number; force?: ForcedOutcome }
   | { action: 'reset' };

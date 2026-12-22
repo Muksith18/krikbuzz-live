@@ -3,10 +3,10 @@
 - **GitHub repository:** https://github.com/Muksith18/krikbuzz-live
 - **Live link:** https://dd4c7lc3oddv8.cloudfront.net
 
-## What you built, in 3 lines (505 of 600 characters; check again before submitting)
+## What you built, in 3 lines (about 520 of 600 characters; check again before submitting)
 
 ```
-Krikbuzz Live: an always-live T20 match centre where every ball reaches every fan in under 200 ms, with over-by-over predictions, a live leaderboard, moderated chat and an AI that answers only from match data.
+Krikbuzz Live: an always-live T20 match centre where every ball reaches every fan well under 1 s (p99 309 ms at 1,000 fans), with over-by-over predictions, a live leaderboard, moderated chat and an AI that answers only from match data.
 Built with a React PWA, Fastify and WebSockets on 2 replicas over Redis pub/sub, Postgres, an epoch-fenced simulator leader and a guard that rejects any AI number, name or event not in the facts; on AWS EC2 + CloudFront.
 Next: a horizontal WebSocket tier, sharded chat rooms and real data feeds.
 ```

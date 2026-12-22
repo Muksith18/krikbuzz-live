@@ -21,11 +21,10 @@ const ACTIONS: Array<{ label: string; body: Record<string, unknown>; hint: strin
   { label: 'Force a wicket', body: { action: 'inject', outcome: 'wicket' }, hint: 'inject' },
   { label: 'Force a six', body: { action: 'inject', outcome: 'six' }, hint: 'inject' },
   { label: 'Force a wide', body: { action: 'inject', outcome: 'wide' }, hint: 'inject' },
-  { label: 'Pause 30 s', body: { action: 'pause', durationMs: 30000 }, hint: 'auto-resumes' },
-  { label: 'Resume', body: { action: 'resume' }, hint: 'resume' },
-  { label: 'Fast (1 s/ball)', body: { action: 'speed', intervalMs: 1000 }, hint: 'speed' },
+  { label: 'Fast (1 s/ball)', body: { action: 'speed', intervalMs: 1000 }, hint: 'reverts after 60 s' },
   { label: 'Normal speed', body: { action: 'speed', intervalMs: 2200 }, hint: 'speed' },
-  { label: 'Start a new game', body: { action: 'reset' }, hint: 'once per 10 min' },
+  { label: 'Pause', body: { action: 'pause' }, hint: 'disabled on demo' },
+  { label: 'Start a new game', body: { action: 'reset' }, hint: 'disabled on demo' },
 ];
 
 export function Admin() {
@@ -59,8 +58,8 @@ export function Admin() {
   async function run(body: Record<string, unknown>, label: string) {
     setResult(null);
     try {
-      await api('/api/matches/demo/simulate', { body });
-      setResult({ ok: true, text: `${label}: sent to the simulator.` });
+      const r = await api<{ applied?: boolean; note?: string }>('/api/matches/demo/simulate', { body });
+      setResult(r.applied === false ? { ok: false, text: r.note ?? `${label} is disabled on the demo match.` } : { ok: true, text: `${label}: sent to the simulator.` });
     } catch (e) {
       setResult({ ok: false, text: e instanceof ApiError ? e.message : 'Command failed.' });
     }
@@ -82,7 +81,10 @@ export function Admin() {
         <h2 id="sim-h" className="font-score text-2xl font-semibold">
           Demo match simulator
         </h2>
-        <p className="text-sm text-haze">Guard rails keep the demo always live: pauses auto-resume, forced balls are limited to 10 a minute.</p>
+        <p className="text-sm text-haze">
+          This admin login is public, so the demo stays always live: pause and reset are disabled here, speed changes revert after a minute, and forced balls are
+          limited to 10 a minute.
+        </p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           {ACTIONS.map((a) => (
             <button key={a.label} type="button" onClick={() => run(a.body, a.label)} className="min-h-14 rounded-xl bg-stand px-3 text-left hover:bg-stand-2">

@@ -159,7 +159,10 @@ export async function leaderboard(
     isBot: r.is_bot,
   });
   const mine = opts.userId ? all.find((r) => r.user_id === opts.userId) : undefined;
-  return { rows: all.slice(0, opts.limit).map(map), me: mine ? map(mine) : null };
+  const rows = all.slice(0, opts.limit).map(map);
+  // A signed-in caller always finds their own row in the array, even outside the top N.
+  if (mine && !rows.some((r) => r.userId === mine.user_id)) rows.push(map(mine));
+  return { rows, me: mine ? map(mine) : null };
 }
 
 export async function myPredictions(db: Queryable, matchId: string, userId: string, gameNo: number) {

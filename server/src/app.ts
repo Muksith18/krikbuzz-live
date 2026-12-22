@@ -103,6 +103,13 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
     sim.onBall(async ({ ball, after }) => {
       if (ball.matchId === 'demo') commentator.maybePreRoll(ball.matchId, after, ball.seq + 1);
 
+      // Retention: when a new game starts, keep only the current and previous game's
+      // balls. `GET /balls?since=0` then always returns everything retained, ending at
+      // the live head, and replay never has a silent hole (the hub uses MIN(seq) as floor).
+      if (after.startSeq === ball.seq && ball.gameNo > 2) {
+        await db.query('DELETE FROM balls WHERE match_id = $1 AND game_no < $2', [ball.matchId, ball.gameNo - 1]);
+      }
+
       // M4: score the over that just ended and push the live leaderboard.
       const result = await scoreAfterBall(db, ball, after);
       if (result) {

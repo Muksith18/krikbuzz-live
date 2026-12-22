@@ -15,7 +15,7 @@ import type { WebSocket } from 'ws';
 import type { Ball, ServerMessage } from '@krikbuzz/shared';
 import type { Bus } from '../bus';
 import type { Db } from '../db';
-import { ballsSince, gameStartSeq, getMatchRow } from '../matches/repo';
+import { ballsSince, getMatchRow } from '../matches/repo';
 import { channelFor, ringKey } from '../sim/simulator';
 
 export const REPLAY_WINDOW = 2000;
@@ -164,11 +164,16 @@ export class Hub {
         // Client is "ahead" (e.g. it kept a seq from a different deployment). Start live.
         client.lastSent = head;
         if (!opts.ballsOnly) this.sendMeta(client, { type: 'resync', matchId: opts.matchId, reason: 'ahead', fromBallSeq: head });
-      } else if (opts.since < head - REPLAY_WINDOW) {
-        const startOfGame = (await gameStartSeq(this.db, opts.matchId, row!.current_game_no)) ?? head;
-        from = Math.max(opts.since, Math.min(startOfGame - 1, head - 1), head - REPLAY_WINDOW);
-        client.lastSent = from;
-        if (!opts.ballsOnly) this.sendMeta(client, { type: 'resync', matchId: opts.matchId, reason: 'history_window', fromBallSeq: from });
+      } else {
+        // History floor: the oldest retained ball (older games are pruned) and at most
+        // REPLAY_WINDOW balls back. Anything older is announced with `resync`, never a silent gap.
+        const minRow = await this.db.query<{ min: number | null }>('SELECT MIN(seq)::int AS min FROM balls WHERE match_id = $1', [opts.matchId]);
+        const floor = Math.max((minRow[0]?.min ?? head + 1) - 1, head - REPLAY_WINDOW);
+        if (opts.since < floor) {
+          from = floor;
+          client.lastSent = from;
+          if (!opts.ballsOnly) this.sendMeta(client, { type: 'resync', matchId: opts.matchId, reason: 'history_window', fromBallSeq: from });
+        }
       }
       // Steps 2-3: read and send the missed balls, in order.
       const missed = await this.readRange(opts.matchId, from, head);
