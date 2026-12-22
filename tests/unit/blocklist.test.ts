@@ -53,5 +53,7 @@ describe('strict mode (AI moderator unavailable)', () => {
     expect(checkStrict('umpire you are blind and useless').blocked).toBe(true);
     expect(checkStrict('all you fans are brainless sheep').blocked).toBe(true);
     expect(checkStrict('great over, well bowled').blocked).toBe(false);
+    expect(checkStrict('you are so uselesssss').blocked).toBe(true);
+    expect(checkStrict('nooob captain').blocked).toBe(true);
   });
 });

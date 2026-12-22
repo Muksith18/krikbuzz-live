@@ -54,7 +54,7 @@ function retryAfterOf(res: Response): number | null {
   if (!raw) return null;
   if (/^\d+(\.\d+)?$/.test(raw)) return Number(raw) * 1000;
   let ms = 0;
-  for (const [, n, u] of raw.matchAll(/(\d+(?:\.\d+)?)(h|m|s|ms)/g)) ms += Number(n) * (u === 'h' ? 3600e3 : u === 'm' ? 60e3 : u === 's' ? 1e3 : 1);
+  for (const [, n, u] of raw.matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)) ms += Number(n) * (u === 'h' ? 3600e3 : u === 'm' ? 60e3 : u === 's' ? 1e3 : 1);
   return ms || null;
 }
 
@@ -189,9 +189,14 @@ export class AiGateway {
       // A slice of each model's daily quota is reserved for moderation, so Ask/commentary
       // traffic (which anonymous users can drive) can never leave chat unmoderated.
       const full = p === 'groq' ? this.config.aiDailyCapGroq : this.config.aiDailyCapGemini;
-      const cap = purpose === 'moderation' ? full : Math.floor(full * 0.7);
+      if (purpose !== 'moderation') {
+        // Non-moderation traffic has its own counter, checked BEFORE touching the shared
+        // total, so rejected Ask/commentary requests can never eat the moderation reserve.
+        const other = await this.bus.incr(`ai:day:${day}:${p}:${model}:other`);
+        if (other > Math.floor(full * 0.7)) return false;
+      }
       const n = await this.bus.incr(`ai:day:${day}:${p}:${model}`);
-      return n <= cap;
+      return n <= full;
     } catch {
       return true; // Redis hiccup: let the provider's own limit decide
     }

@@ -157,6 +157,11 @@ Other tables: `moderation_log`, `push_subscriptions`, `ai_calls` (provider, late
   1. A local blocklist runs first, instantly, and works with no LLM. It handles leetspeak, Hinglish, confusable letters, and a cricket-slang allowlist.
   2. The atomic rate limit is applied.
   3. The LLM checks the message against an explicit written policy, with an 800 ms budget. If the LLM is down, the message is **published** and re-checked later; if the re-check flags it, it is retracted with `chat_removed`.
+- **Quotas (free tiers):**
+  - per-purpose provider chains (commentary Gemini-first; moderation on its own safety model; Ask and summaries on `gpt-oss-120b`);
+  - Redis-held daily caps per model, with a share reserved for moderation;
+  - 429 back-off that honours the provider's reset headers;
+  - AI commentary only while fans are watching.
 - **Fictional players and teams**, so a model has no real career stats to leak.
 - The evals (`tests/ai-evals`) use a scripted LLM to prove: hallucinated numbers and names are rejected, 60 router questions (including injections) route correctly, and every template passes the guard.
 

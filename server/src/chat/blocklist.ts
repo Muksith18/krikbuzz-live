@@ -97,9 +97,12 @@ const MILD = new Set([
   'fool', 'fools', 'joker', 'idiotic', 'worthless', 'shameless', 'disgrace', 'hate', 'ugly', 'fat', 'noob', 'bakwas', 'pagal', 'bekaar',
 ]);
 
+const collapse = (w: string) => w.replace(/(\p{L})\1+/gu, '$1');
+const MILD_COLLAPSED = new Set([...MILD].map(collapse));
+
 export function checkStrict(raw: string): BlockResult {
   const base = checkBlocklist(raw);
   if (base.blocked) return base;
   const words = normalise(raw).replace(/'/g, '').split(/[^\p{L}]+/u).filter(Boolean);
-  return words.some((w) => MILD.has(w)) ? { blocked: true, reason: 'strict mode (AI moderator unavailable)' } : { blocked: false, reason: null };
+  return words.some((w) => MILD.has(w) || MILD_COLLAPSED.has(collapse(w))) ? { blocked: true, reason: 'strict mode (AI moderator unavailable)' } : { blocked: false, reason: null };
 }

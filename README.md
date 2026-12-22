@@ -25,6 +25,7 @@ These logins are shared, so please sign up your own fan account for prediction a
 | Contract suite (`pnpm test:contract`) | 10/10 pass. It also runs every 30 minutes as the live-smoke workflow. |
 | 50 WebSocket clients | Fan-out p50 38 ms, p99 40 ms, every ball to every client |
 | 500 clients | p50 86 ms, p99 164 ms, 100% within 1 s, 0 missing; 100 reconnects replayed with 0 gaps |
+| 1000 clients, from inside AWS (same region, through the public CloudFront URL) | p50 75 ms, p99 174 ms, max 214 ms, 100% within 1 s, 0 missing; 200 reconnects replayed with 0 gaps |
 | 1000 clients (from one laptop) | p50 136 ms, p99 309 ms, 100% within 1 s, 0 missing; 200 reconnects replayed with 0 gaps |
 | AI on live output | Commentary: 57/59 lines pass the grounding guard (96.6%). Ask answers are LLM-phrased and grounded. Moderation blocks insults the blocklist doesn't catch ("you are blind and useless" gets 422). |
 | Voice (Whisper) | A spoken "Who is the top scorer?" is transcribed exactly and answered from the match data. |
@@ -58,6 +59,11 @@ Latency is measured from the server's publish timestamp to the client receive ti
 - **Models:** Groq `openai/gpt-oss-20b` writes commentary and checks chat (moderation); Groq `openai/gpt-oss-120b` writes Ask answers and innings summaries; Groq `whisper-large-v3-turbo` transcribes voice; Gemini `gemini-3.5-flash-lite` is the fallback.
 - **Real output:** **96.6% of the LLM commentary lines (57 of 59) passed the grounding guard.** The rest fell back to templates automatically.
 - **Without the LLM:** if a provider is down or over budget, templates and the blocklist keep every feature correct.
+- **Free-tier quotas:** Groq allows 100 requests a day per model, so the AI layer is built around that:
+  - each purpose has its own provider chain (commentary uses Gemini first; moderation has a dedicated safety model, `gpt-oss-safeguard-20b`);
+  - every model has a global daily cap held in Redis, with part of it reserved for moderation;
+  - AI commentary and the demo bots run only while fans are watching;
+  - if the AI moderator is unavailable, chat switches to a **stricter** local filter (it never gets looser).
 - **Live view:** [/status](https://dd4c7lc3oddv8.cloudfront.net/status) shows the active models, call counts, guard rejections and the last provider error.
 
 ## Contract and interpretations
