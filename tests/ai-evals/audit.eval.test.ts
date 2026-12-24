@@ -211,6 +211,15 @@ describe('groundingGuard: a number must describe the right thing', () => {
   });
 });
 
+describe('commentary only says what this ball shows (real lines from the live link)', () => {
+  const single = balls.find((b) => b.isLegal && b.batterRuns === 1)!;
+  const bat = single.batter.split(' ')[1];
+  const bowl = single.bowler.split(' ')[1];
+  const ok = (t: string) => groundingGuard(t, ballFacts(single), 'ball').ok;
+  it.each([`${bat} gets off the mark with a single.`, `${bowl} begins his spell with a single to ${bat}.`, `Another single added by ${bat}.`, `${bat} rotates the strike once more.`, `A quick single finishes ${bowl}'s over.`])('rejects: %s', (t) => expect(ok(t)).toBe(false));
+  it.each([`${bat} picks up a single.`, `Easy single taken by ${bat}.`])('accepts: %s', (t) => expect(ok(t)).toBe(true));
+});
+
 describe('AI commentary fits the free tier', () => {
   const scripted = (calls: { n: number }) =>
     fakeAi((body) => {

@@ -176,7 +176,10 @@ function wrongClaim(text: string, u: Units): string | null {
 /** Comparisons with anything outside this match can't be checked, so they are never allowed. */
 const OUTSIDE_CLAIM = /\b(records?|career|season|history|historic|personal best|all[- ]time|of the tournament)\b/i;
 
-export function groundingGuard(text: string, facts: GuardFacts, _mode: 'ball' | 'facts'): GuardResult {
+/** Commentary sees one ball, so a line can't know what came before or after it. */
+const OTHER_BALLS = /\b(off the mark|another|once more|in a row|back[- ]to[- ]back|consecutive|(begins?|starts?|opens?|ends?|finish(es)?|completes?) .*\b(spell|over|innings)|(starts?|begins?|opens?|ends?|finish(es)?) with)\b/i;
+
+export function groundingGuard(text: string, facts: GuardFacts, mode: 'ball' | 'facts'): GuardResult {
   if (!text || !text.trim()) return { ok: false, reason: 'empty' };
   if (text.length > 600) return { ok: false, reason: 'too long' };
   if (/https?:\/\/|<[a-z]|\bwww\.|\b[a-z0-9-]+\.(com|net|org|io|in|ai|co|xyz|ly|gg|me|app|dev|link|site|top)\b/i.test(text)) {
@@ -190,6 +193,8 @@ export function groundingGuard(text: string, facts: GuardFacts, _mode: 'ball' | 
   const wrong = wrongClaim(text, facts.units);
   if (wrong) return { ok: false, reason: `"${wrong}" doesn't match the facts` };
   if (OUTSIDE_CLAIM.test(text)) return { ok: false, reason: 'claim about something outside this match' };
+
+  if (mode === 'ball' && OTHER_BALLS.test(text)) return { ok: false, reason: 'mentions other balls' };
 
   const names = nameTokensOk(text, facts.names);
   if (!names.ok) return { ok: false, reason: `unknown name "${names.bad}"` };

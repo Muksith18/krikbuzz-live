@@ -71,6 +71,7 @@ Rules:
 - No hashtags, no emojis.
 - Sound like live TV: excited on fours, sixes and wickets, dry or wry on dots and singles. Call players by surname.
 - Don't write "X bowls to Y, no run". Start each line differently and never repeat a sentence pattern.
+- Each line stands alone. Never write "another", "once more", "off the mark", "begins his spell" or "ends the over".
 - Don't say where the ball went or which shot was played: that isn't in the data.
 Reply with JSON only: {"lines": [{"i": 0, "t": "..."}, {"i": 1, "t": "..."}]}, one entry per delivery, where "i" is that delivery's "i".`;
 
