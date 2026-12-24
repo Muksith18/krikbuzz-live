@@ -22,13 +22,13 @@ These logins are shared, so please sign up your own fan account for prediction a
 | Check | Result |
 |---|---|
 | History retention | Current + previous game of `demo` (about 1,000 balls). `GET /balls?since=0` returns all of it, ending at the live head. Older reconnects get `resync`. |
-| Contract suite (`pnpm test:contract`) | 10/10 pass. It also runs every 30 minutes as the live-smoke workflow. |
+| Contract suite (`pnpm test:contract`) | 10/10 pass. The live-smoke workflow runs it on a schedule (every 3 hours). |
 | 50 WebSocket clients | Fan-out p50 38 ms, p99 40 ms, every ball to every client |
 | 500 clients | p50 86 ms, p99 164 ms, 100% within 1 s, 0 missing; 100 reconnects replayed with 0 gaps |
 | 50 clients, from inside AWS | p50 11 ms, p99 16 ms, every ball to every client; 10 reconnects replayed with 0 gaps |
 | 1000 clients, from inside AWS (same region, through the public CloudFront URL) | p50 75 ms, p99 174 ms, max 214 ms, 100% within 1 s, 0 missing; 200 reconnects replayed with 0 gaps |
 | 1000 clients (from one laptop) | p50 136 ms, p99 309 ms, 100% within 1 s, 0 missing; 200 reconnects replayed with 0 gaps |
-| AI on live output | Commentary: 57/59 lines pass the grounding guard (96.6%). Ask answers are LLM-phrased and grounded. Moderation blocks insults the blocklist doesn't catch ("you are blind and useless" gets 422). |
+| AI on live output (22 Dec, one call per over) | Commentary: 57/59 lines pass the grounding guard (96.6%). Ask answers are LLM-phrased and grounded. Moderation blocks insults the blocklist doesn't catch ("you are blind and useless" gets 422). |
 | Voice (Whisper) | A spoken "Who is the top scorer?" is transcribed exactly and answered from the match data. |
 | Offline PWA | Signed in, network cut, page reloaded: the scoreboard and full scorecard still load, with an offline banner. |
 | Lighthouse (mobile) | Accessibility 100, SEO 100, Best Practices 96 |
@@ -57,13 +57,15 @@ Latency is measured from the server's publish timestamp to the client receive ti
 | Extra: admin console, `/status` page, demo bots (labelled), AI evals, load test | Working | `/admin`, `/status`, `tests/` |
 
 **AI on the live link:**
-- **Models:** Groq `openai/gpt-oss-20b` writes commentary and checks chat (moderation); Groq `openai/gpt-oss-120b` writes Ask answers and innings summaries; Groq `whisper-large-v3-turbo` transcribes voice; Gemini `gemini-3.5-flash-lite` is the fallback.
-- **Real output:** **96.6% of the LLM commentary lines (57 of 59) passed the grounding guard.** The rest fell back to templates automatically.
+- **Models:** Gemini `gemini-3.5-flash-lite` writes commentary and innings summaries (summaries fall back to Groq); Groq `openai/gpt-oss-120b` phrases Ask answers; Groq `openai/gpt-oss-safeguard-20b` checks chat (moderation), with Gemini as the fallback; Groq `whisper-large-v3-turbo` transcribes voice.
+- **Real output (measured 22 Dec, one call per over):** **96.6% of the LLM commentary lines (57 of 59) passed the grounding guard.** The rest fell back automatically.
 - **Without the LLM:** if a provider is down or over budget, templates and the blocklist keep every feature correct.
 - **Free-tier quotas:** Groq allows 100 requests a day per model, so the AI layer is built around that:
-  - each purpose has its own provider chain (commentary uses Gemini first; moderation has a dedicated safety model, `gpt-oss-safeguard-20b`);
+  - each purpose has its own provider chain (commentary uses Gemini only; moderation has a dedicated safety model, `gpt-oss-safeguard-20b`);
   - every model has a global daily cap held in Redis, with part of it reserved for moderation;
-  - AI commentary and the demo bots run only while fans are watching;
+  - one commentary call covers **10 overs**, so the 400-call daily cap lasts about 15 hours of watched cricket (one call per over lasted 90 minutes);
+  - AI commentary, AI summaries and the demo bots run only while fans are watching;
+  - when the quota is gone, commentary comes from a bank of lines **written by AI ahead of time** (`server/src/ai/templates.ts`), filled in from the ball's data and checked by the same guard;
   - if the AI moderator is unavailable, chat switches to a **stricter** local filter (it never gets looser).
 - **Live view:** [/status](https://dd4c7lc3oddv8.cloudfront.net/status) shows the active models, call counts, guard rejections and the last provider error.
 
@@ -80,9 +82,9 @@ The required endpoints keep their exact names and shapes. The problem statement 
 | Incomplete overs | An over cut short by all out or the target being reached is scored on the runs actually conceded. Picks for overs that are never bowled become **void** (0 points). |
 | Looping demo | `seq` never resets. Each new game increments `gameNo`, and predictions are per game. |
 | Leaderboard | Defaults to `scope=all` (every game of the match); `?scope=game` gives the current game only. The response includes `me` when you send a token. |
-| Replay | `/ws?since=N` replays every ball after N (up to 2000; older history is paged through `GET /balls`). If `since` is ahead of the server, you get `resync`. |
+| Replay | `/ws?since=N` replays every ball after N (up to 2000, within the current and previous game; older balls are pruned and announced with `resync`). If `since` is ahead of the server, you get `resync`. |
 | WS messages | Only deliveries use `"type":"ball"` and `seq`. Commentary, chat, leaderboard and summary messages carry `ballSeq`, never `seq`. `?types=ball` gives a pure ball stream. |
-| Chat limits | 5 messages per 10 s per user (429 with `Retry-After`). Blocked messages don't use a slot. If the LLM is slow, the message is published and re-checked in the background; if it's then flagged, a `chat_removed` event retracts it. |
+| Chat limits | 5 messages per 10 s per user (429 with `Retry-After`). Abuse on the blocklist always gets 422, even past the rate limit, and doesn't use a slot. Subtler abuse that only the LLM catches gets 422 too, but uses a slot. After 15 blocked messages in 10 minutes the sender is muted for 10 minutes (403 for clean messages). If the LLM is slow, a stricter local filter decides, and a published message is re-checked in the background; if it's then flagged, a `chat_removed` event retracts it. |
 | Ask | Works without logging in, scoped to the current game ("In game N, innings I: …"). It refuses with a fixed sentence containing no numbers. |
 | Errors | Always `{"error": "...", "code": "..."}`. Input is lenient (numeric strings are accepted, unknown keys ignored); output is exact. |
 
@@ -101,8 +103,8 @@ pnpm --filter @krikbuzz/server dev       # http://localhost:8080 (serves the web
 ## Tests
 
 ```bash
-pnpm test                                   # 82 unit + integration tests (PGlite + in-memory bus)
-pnpm test:evals                             # 106 AI evals (grounding, 60 router questions, injection, fallbacks)
+pnpm test                                   # 88 unit + integration tests (PGlite + in-memory bus)
+pnpm test:evals                             # 185 AI evals (grounding, router questions, unknown names, injection, fallbacks)
 TARGET_URL=https://dd4c7lc3oddv8.cloudfront.net pnpm test:contract      # contract suite vs any deployment
 TARGET_URL=https://dd4c7lc3oddv8.cloudfront.net CLIENTS=500 pnpm test:load   # load + reconnect test
 ```
@@ -129,6 +131,7 @@ CI (`.github/workflows/ci.yml`) runs typecheck, tests, evals, the build and a gi
 | 22 Dec | Claude Code | Generated the engine, simulator, hub, API, web app, infrastructure and tests from the plan, phase by phase. | Ran every test locally and against the live URL. Reviewed the design choices (epoch fencing, HMAC RNG, register-then-replay). |
 | 22 Dec | Claude Code security review (automatic on each commit) | Flagged issues such as a WebSocket upgrade crash, fail-open configuration, rate-limit bypasses, moderation fail-open paths, SSRF in push endpoints, and caching of per-user data. | All fixed in follow-up commits (see the history). Two were accepted as documented trade-offs: CloudFront-to-origin traffic is HTTP (restricted to CloudFront plus a secret header), and the test admin login is public. |
 | 22 Dec | AI evals | The template self-consistency eval caught real bugs in the Ask templates ("0 no-balls" was rejected; a score appeared without its facts). | Fixed the guard and templates; 106/106 evals pass. |
+| 22 Dec | Claude Code (audit of the live link) | Found that AI commentary had silently used up its daily quota, that Ask answered "How many runs did Virat Kohli score?" with the team score, and that the guard accepted "9 off 21" when the truth was 21 off 9. | Wrote failing evals first, then fixed them: 10-over commentary blocks, unknown names are refused, numbers are checked against what they count. 185/185 evals pass. |
 
 ## More
 

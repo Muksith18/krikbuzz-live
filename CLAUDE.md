@@ -40,8 +40,8 @@ This is the India AI Open Round 2 entry (Full Stack, Build): **Krikbuzz Live**, 
   4. flush the buffered live events, skipping any already sent
   5. send `replay_done`
 - **AI:** Groq first, then Gemini, then deterministic templates. **Every AI text passes `groundingGuard`** (numbers, names and event words must exist in the facts) or the template is used instead.
-  - Ask: a deterministic intent router, then SQL facts, then optional LLM phrasing, then the guard.
-  - Commentary: one LLM call per over, after its predictions have locked; never blocks the feed.
+  - Ask: unknown names are refused, then a deterministic intent router, then SQL facts, then optional LLM phrasing, then the guard.
+  - Commentary: one LLM call per 10 overs, planned ahead from the seed (planned balls are never exposed to fans); never blocks the feed. Fallback: the AI-written line bank in `server/src/ai/templates.ts`.
 
 ## Conventions
 - pnpm workspaces: `shared/` (types and zod schemas), `server/`, `web/` (React, Vite, Tailwind), `infra/`, `tests/`.

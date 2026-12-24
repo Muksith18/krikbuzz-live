@@ -41,7 +41,7 @@ sequenceDiagram
   participant H1 as Hub app-1
   participant H2 as Hub app-2
   participant F as Fans
-  L->>L: nextBall(state, HMAC rng(seq)), commentary = cached AI line or template
+  L->>L: nextBall(state, HMAC rng(seq)), commentary = cached AI line or pre-written line
   L->>PG: BEGIN; UPDATE matches SET last_seq=last_seq+1 ... WHERE last_seq=$expected AND leader_epoch<=$epoch; INSERT ball; COMMIT
   L->>R: RPUSH ring (keep 2000), then PUBLISH ev:demo <ball JSON>
   R-->>H1: ball
@@ -141,14 +141,14 @@ Other tables: `moderation_log`, `push_subscriptions`, `ai_calls` (provider, late
 ## AI (M6, G2): how the AI is stopped from inventing stats
 
 - **A single gate, `groundingGuard(text, facts)`, checks every AI sentence:**
-  - every number, including number words, ordinals, "century" and "fifty", must be in the facts;
+  - every number, including number words, ordinals, "century" and "fifty", must be in the facts, **and count the right thing**: "9 off 21 balls" fails when the facts say 21 off 9;
   - every capitalised name must be a player or team from the facts;
   - event words must match what happened ("wicket" only on a wicket, "six" only on a six).
 
   Anything that fails falls back to a **deterministic template**.
-- **Commentary:** when an over ends, the leader pre-generates the next over with the same seed. The simulator is deterministic, so this gives the real balls. It asks the LLM for all the lines in **one call** (about 4 calls a minute). Each line is guarded against **that ball's facts only** and cached with the ball's **signature**. At bowling time the line is a cache lookup (capped at 50 ms), so the feed never waits for the LLM. If an admin inject changes a ball, the signature no longer matches and the template is used.
+- **Commentary:** the simulator is deterministic (same seed, same state, same balls), so the leader works out the next **10 overs** and asks the LLM for all their lines in **one call**, about 33 s before the current block runs out. Each line is guarded against **that ball's facts only** and cached with the ball's **signature**. At bowling time the line is a cache lookup (capped at 50 ms), so the feed never waits for the LLM. If an admin inject changes a ball, the signature no longer matches: the rest of the block is dropped and planned again, at most once a minute. Planned balls go only to the LLM provider and our own cache; fans get nothing about a ball until it is bowled. With no AI line ready, a bank of lines written by AI ahead of time is used.
 - **Ask:**
-  1. A deterministic regex router maps the question to one of 15 whitelisted intents. The LLM classifier is only a fallback and can only pick from the same list.
+  1. Any word that is neither match vocabulary nor one of this game's names ("Kohli", "Pakistan") stops the regex router from answering. A deterministic regex router maps the question to one of 27 whitelisted intents. The LLM classifier is only a fallback and can only pick from the same list.
   2. Code computes the facts from the folded scorecard.
   3. A template answer is built.
   4. Optionally, the LLM rephrases it. It sees **only the intent and the facts, never the user's raw question**, and its output must pass the guard.
@@ -156,12 +156,12 @@ Other tables: `moderation_log`, `push_subscriptions`, `ai_calls` (provider, late
 - **Moderation:**
   1. A local blocklist runs first, instantly, and works with no LLM. It handles leetspeak, Hinglish, confusable letters, and a cricket-slang allowlist.
   2. The atomic rate limit is applied.
-  3. The LLM checks the message against an explicit written policy, with an 800 ms budget. If the LLM is down, the message is **published** and re-checked later; if the re-check flags it, it is retracted with `chat_removed`.
+  3. The LLM checks the message against an explicit written policy, with a 1.5 s budget. If the LLM is down, a **stricter local filter** decides; a published message is re-checked later; if the re-check flags it, it is retracted with `chat_removed`.
 - **Quotas (free tiers):**
-  - per-purpose provider chains (commentary Gemini-first; moderation on its own safety model; Ask and summaries on `gpt-oss-120b`);
+  - per-purpose provider chains (commentary on Gemini only (a 10-over block is too big for Groq's free tokens-per-minute limit); summaries Gemini-first; moderation on its own safety model; Ask on `gpt-oss-120b`);
   - Redis-held daily caps per model, with a share reserved for moderation;
   - 429 back-off that honours the provider's reset headers;
-  - AI commentary only while fans are watching.
+  - AI commentary and summaries only while fans are watching.
 - **Fictional players and teams**, so a model has no real career stats to leak.
 - The evals (`tests/ai-evals`) use a scripted LLM to prove: hallucinated numbers and names are rejected, 60 router questions (including injections) route correctly, and every template passes the guard.
 
@@ -172,15 +172,15 @@ Other tables: `moderation_log`, `push_subscriptions`, `ai_calls` (provider, late
 | 2 replicas on **one** EC2 host | Demonstrates horizontal fan-out over Redis (G1) at about $30/month for 5 weeks of uptime | The host, Redis and Postgres are single points of failure. The production path is an ALB + ASG across AZs, ElastiCache and RDS Multi-AZ; the code needs no change because it already uses Redis + Postgres. |
 | CloudFront to origin over HTTP | A VPC origin would need a NAT gateway; Let's Encrypt can't validate an origin that only CloudFront may reach | Mitigated: the origin accepts only CloudFront IPs (managed prefix list) plus a secret header (checked by Caddy **and** the app). The hop stays within the AWS region. |
 | Leaderboard computed in SQL each time | Correct by construction, cheap at this scale | At very large scale, cache the top 100 and per-user rank (Redis ZSET). |
-| Replay window of 2000 balls on the socket | Bounds the memory and time a single reconnect can cost | Older history is paged through `GET /balls` (5000 per page). |
+| Replay window of 2000 balls on the socket | Bounds the memory and time a single reconnect can cost | Only the current and previous game are kept; anything older is announced with `resync`. |
 | Simulated match, not a real feed | The brief asks for a built simulator; it is deterministic and testable | Fictional players (also a grounding safeguard). |
-| Templates when the LLM is unavailable | Correctness never depends on the LLM | Lines are less colourful without keys. |
+| Pre-written AI lines when the LLM quota is gone, instead of a local model | A t4g.medium sustains only 20% of each CPU core and already runs 2 replicas, Postgres and Redis; a model writing 27 lines a minute would compete with the live feed | Less variety than live AI lines. |
 
 ## What breaks first at 100,000 fans (in order)
 
 1. **LLM quota for Ask and moderation.** It's per-request, so it scales with users, not balls. Fixes:
    - answer cache keyed by `(intent, args, ballSeq)` (already in place), so 100k people asking "top scorer?" cost one LLM call per ball;
-   - templates as the default;
+   - deterministic templates as the default;
    - moderation sampling plus the blocklist;
    - a paid tier with batching.
 2. **Chat fan-out, which grows as N².** 100k fans each sending 1 message a minute means about 1.7k messages/s × 100k recipients. Fixes:

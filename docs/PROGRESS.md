@@ -2,6 +2,41 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-24: audit fixes (written 22 Dec, committed and deployed 24 Dec)
+185 evals, 88 tests, 10/10 contract tests against a local server, typecheck and build pass. Before this deploy, only 101 of about 70,000 live commentary lines were live AI.
+
+**Done**
+- Commentary: one LLM call per 10 overs instead of one per over, Gemini only. Summaries: Gemini first, and only when someone is watching. `/status` shows calls skipped by the daily cap.
+- Fallback commentary: a bigger bank of lines written by AI ahead of time. A local model was considered and rejected: the t4g.medium sustains only 20% per CPU core and also runs the live feed.
+- Ask: unknown names, other matches and part-of-innings statistics we don't compute are refused; 11 new question types; "first innings" and team names are understood.
+- Guard: numbers must match what they count ("9 off 21" fails when the truth is 21 off 9).
+- Chat: the blocklist runs first (always 422); flood caps raised; mute after 15 blocks.
+- The `smoke` match never uses the LLM. The live-smoke workflow is set to every 3 hours.
+- UI: batters and bowler on the scoreboard; leaderboard opens on "This game"; the scorecard no longer cancels slow requests.
+
+**Deviation from PLAN.md:** the plan says one commentary call per over, after its predictions lock. Blocks of 10 overs include overs still open for predictions. This stays fair: planned balls go only to the LLM provider and our own cache, and fans get nothing about a ball until it is bowled.
+
+**After deploying, check**
+1. The commentary cap resets at 05:30 IST (it counts per UTC day). After that, `/status` should show `blockCalls` and `aiLines` rising. The 10-over prompt has only been tested with a scripted LLM, so also look at `rejectedByGuard`.
+2. The real Gemini daily limit in AI Studio (our caps assume at least 630 requests a day).
+3. The live-smoke workflow: it had not run by 22 Dec, but has since run on schedule by itself (last 5 runs green).
+
+**Still open:** the 26 Dec vs 27 Dec deadline question below.
+
+## 2026-12-22 (night): competition audit (no code changed)
+Checked the repo and the live link against the brief on the dashboard. 83 tests, 106 evals and typecheck pass; live 50-client load test passes (0 missing, 100% within 1 s, replay 0 gaps).
+
+**Question for the organisers:** the public rules page says Round 2 closes **26 Dec, 11:59 PM**; the dashboard says 27 Dec. Work to 26 Dec until they confirm.
+
+**Known issues found, in priority order**
+1. Live commentary is all templates (0 AI lines in 324 balls). The 400/day commentary cap appears to be used up (inferred: 59 overs attempted, no provider call). Innings summaries run even with nobody watching (about 360/day against a cap of 66 on the model Ask uses).
+2. Ask gives wrong answers instead of refusing: "How many runs did Virat Kohli score?" returns the team score; "first innings score" returns the current innings; "which bowler conceded the most runs" returns a batter.
+3. `groundingGuard` checks that a number exists in the facts, not what it refers to: "9 off 21" passes when the fact is 21 off 9.
+4. Chat: after 6 blocked messages the sender gets 403, and abuse sent after a burst gets 429; the brief asks for 422.
+5. The live-smoke workflow had not run yet at this point, although the README says every 30 minutes (it started later). As written it also uses the moderation quota.
+6. Docs that contradict the code: 800 ms moderation budget (code: 1500), "blocked messages don't use a slot" (LLM blocks do), older balls "paged through GET /balls" (they are pruned).
+7. UI: the leaderboard opens on "All games", where bots have about 13,000 points; the scorecard cancels its request on every new ball.
+
 ## 2026-12-22 (evening, user feedback): push verified on a phone, mobile UI reworked, deployed `60b67c7`
 - Push: the user received a wicket alert on an Android phone. The server sends fine to every subscription (FCM 201). Laptop not receiving: a local Windows/Chrome notification setting (see the README steps).
 - Push fixes: PNG notification icon; white-on-transparent Android badge (it showed as a grey square); `renotify` so each wicket alert pops up; paging through all subscriptions; push stats on `/status`.
