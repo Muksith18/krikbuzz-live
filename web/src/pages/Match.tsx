@@ -12,6 +12,8 @@ import { LeaderboardPanel } from '../components/LeaderboardPanel';
 import { ChatPanel } from '../components/ChatPanel';
 import { AskPanel } from '../components/AskPanel';
 import { SummaryCard } from '../components/SummaryCard';
+import { KeyStats } from '../components/KeyStats';
+import { Graphs } from '../components/Graphs';
 import { WicketAlerts } from '../components/WicketAlerts';
 
 const TABS: TabDef[] = [
@@ -93,6 +95,7 @@ export function Match() {
       <Tabs tabs={TABS} active={tab} onChange={setTab} label="Match sections" />
       <TabPanel id="live" active={tab}>
         <div className="space-y-4">
+          <KeyStats balls={balls} />
           <SummaryCard matchId={id} subscribe={feed.subscribe} />
           <Feed balls={balls} />
         </div>
@@ -110,7 +113,10 @@ export function Match() {
         <AskPanel matchId={id} />
       </TabPanel>
       <TabPanel id="scorecard" active={tab}>
-        <ScorecardView matchId={id} version={summary.lastSeq} />
+        <div className="space-y-6">
+          <Graphs balls={balls} />
+          <ScorecardView matchId={id} version={summary.lastSeq} />
+        </div>
       </TabPanel>
       <Announcer balls={balls} />
     </div>

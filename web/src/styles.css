@@ -24,6 +24,9 @@
   --color-rope: #f5b700;
   --color-floodlight: #eef3f8;
   --color-haze: #9fb0c4;
+  /* Graph lines and bars, one colour per innings (checked for colour-blind separation on `stand`) */
+  --color-innings-1: #3987e5;
+  --color-innings-2: #d95926;
 
   --font-sans: 'Barlow', system-ui, sans-serif;
   --font-score: 'Barlow Condensed', 'Barlow', system-ui, sans-serif;
