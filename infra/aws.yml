@@ -45,8 +45,9 @@ Resources:
           Description: CloudFront origin-facing
       Tags: [{ Key: Name, Value: krikbuzz-origin }]
 
+  # Accepted, no access log: only the instance writes here, once a night, and nothing can read it publicly.
   BackupBucket:
-    Type: AWS::S3::Bucket
+    Type: AWS::S3::Bucket # NOSONAR
     DeletionPolicy: Retain
     Properties:
       PublicAccessBlockConfiguration:
@@ -62,6 +63,23 @@ Resources:
           - Id: expire-old-backups
             Status: Enabled
             ExpirationInDays: 21
+            NoncurrentVersionExpiration: { NoncurrentDays: 7 }
+      VersioningConfiguration: { Status: Enabled }
+
+  # Refuse any request to the backups that isn't HTTPS.
+  BackupBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BackupBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: HttpsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource: [!GetAtt BackupBucket.Arn, !Sub '${BackupBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
 
   InstanceRole:
     Type: AWS::IAM::Role
@@ -97,8 +115,10 @@ Resources:
     Properties:
       Roles: [!Ref InstanceRole]
 
+  # Accepted, public IP: CloudFront needs to reach the origin. The security group only lets
+  # CloudFront's own addresses in, on port 80, and the app checks a secret header.
   Instance:
-    Type: AWS::EC2::Instance
+    Type: AWS::EC2::Instance # NOSONAR
     Properties:
       ImageId: !Ref AmiId
       InstanceType: !Ref InstanceType
@@ -191,7 +211,8 @@ Resources:
     Type: AWS::CloudFront::Distribution
     DeletionPolicy: Retain
     Properties:
-      DistributionConfig:
+      # Accepted, no access log: WebSocket URLs may carry a login token (?token=), which logs would store.
+      DistributionConfig: # NOSONAR
         Enabled: true
         Comment: Krikbuzz Live
         HttpVersion: http2and3
