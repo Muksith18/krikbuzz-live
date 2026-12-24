@@ -54,6 +54,7 @@ Latency is measured from the server's publish timestamp to the client receive ti
 | Bonus: wicket push notifications | Working. Needs a normal browser window: private windows block notifications. | `server/src/routes/push.ts`, `web/src/sw.ts` |
 | Bonus: offline PWA scorecard | Working (installable; the scorecard is readable offline) | `web/src/sw.ts` |
 | Bonus: voice "Ask the match" | Working. Chrome/Edge use the Web Speech API; other browsers record audio, which Whisper transcribes. | `web/src/components/AskPanel.tsx`, `server/src/routes/voice.ts` |
+| Extra: key stats, over summaries, highlights filter and graphs (runs per over, score by over), all counted in the browser from the feed | Working | `web/src/lib/matchStats.ts` |
 | Extra: admin console, `/status` page, demo bots (labelled), AI evals, load test | Working | `/admin`, `/status`, `tests/` |
 
 **AI on the live link:**
@@ -103,7 +104,7 @@ pnpm --filter @krikbuzz/server dev       # http://localhost:8080 (serves the web
 ## Tests
 
 ```bash
-pnpm test                                   # 90 unit + integration tests (PGlite + in-memory bus)
+pnpm test                                   # 95 unit + integration tests (PGlite + in-memory bus)
 pnpm test:evals                             # 192 AI evals (grounding, router questions, unknown names, injection, fallbacks)
 TARGET_URL=https://dd4c7lc3oddv8.cloudfront.net pnpm test:contract      # contract suite vs any deployment
 TARGET_URL=https://dd4c7lc3oddv8.cloudfront.net CLIENTS=500 pnpm test:load   # load + reconnect test

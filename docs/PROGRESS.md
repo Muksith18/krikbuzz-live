@@ -2,6 +2,11 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-24 (evening): four match-page features inspired by Cricbuzz
+- Key stats strip (partnership, last wicket, last 5 overs), over summary cards, a wickets / fours and sixes filter, and two graphs with a table view on the Scorecard tab.
+- All counted in the browser from balls the page already has: no new endpoints, libraries or AI calls. `tests/unit/match-stats.test.ts` checks them against the server's scorecard after every ball.
+- Next: submit (form text in `docs/SUBMISSION.md`).
+
 ## 2026-12-24 (final): submission
 - Commentary guard now also rejects phrases about other balls ("another", "off the mark", "begins his spell"), which one ball's data can't support. 192 evals, 90 tests pass.
 - `docs/SUBMISSION.md` holds the final form text. The user is submitting today. The live link must stay up until 31 Jan; live-smoke watches it every 3 hours.
