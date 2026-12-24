@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"],
+    "paths": { "@krikbuzz/shared": ["../shared/src/index.ts"] }
+  },
+  "include": ["**/*.ts", "../vitest.config.ts"]
+}

@@ -162,8 +162,9 @@ describe('contract: predictions & leaderboard (M4)', () => {
   it('pick -> 201, duplicate -> 409, started over -> 409 locked, leaderboard lists the fan', async () => {
     const token = await signup('predict');
     let m = (await call('GET', '/api/matches/smoke')).body;
-    if (!m.predictionWindow) {
-      await new Promise((r) => setTimeout(r, 4000));
+    // During the last over of a game (about 14 s) no over is open for predictions: wait for the next game.
+    for (let i = 0; i < 20 && !m.predictionWindow; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
       m = (await call('GET', '/api/matches/smoke')).body;
     }
     const w = m.predictionWindow;
@@ -181,7 +182,7 @@ describe('contract: predictions & leaderboard (M4)', () => {
     const lb = await call('GET', '/api/matches/smoke/leaderboard', undefined, token);
     expect(lb.status).toBe(200);
     expect(lb.body.me?.predictions).toBeGreaterThanOrEqual(1);
-  });
+  }, 45_000);
 });
 
 describe('contract: chat (M5)', () => {
