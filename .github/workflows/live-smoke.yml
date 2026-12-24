@@ -1,10 +1,13 @@
 name: Live smoke
 
-# Every 30 minutes, run the contract suite against the LIVE link (writes go to the
-# hidden `smoke` match; `demo` is only read). A failure emails the repo owner.
+# Every 3 hours, run the contract suite against the LIVE link (writes go to the hidden
+# `smoke` match, which never uses AI quota; `demo` is only read and asked one question).
+# Not more often: each run counts as fans watching `demo`, which uses the free AI quota.
+# Minute 17, because GitHub delays or drops jobs scheduled at busy times like :00 and :30.
+# A failure emails the repo owner.
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '17 */3 * * *'
   workflow_dispatch:
 
 permissions:
