@@ -104,7 +104,7 @@ pnpm --filter @krikbuzz/server dev       # http://localhost:8080 (serves the web
 
 ```bash
 pnpm test                                   # 90 unit + integration tests (PGlite + in-memory bus)
-pnpm test:evals                             # 185 AI evals (grounding, router questions, unknown names, injection, fallbacks)
+pnpm test:evals                             # 192 AI evals (grounding, router questions, unknown names, injection, fallbacks)
 TARGET_URL=https://dd4c7lc3oddv8.cloudfront.net pnpm test:contract      # contract suite vs any deployment
 TARGET_URL=https://dd4c7lc3oddv8.cloudfront.net CLIENTS=500 pnpm test:load   # load + reconnect test
 ```
@@ -131,7 +131,7 @@ CI (`.github/workflows/ci.yml`) runs typecheck, tests, evals, the build and a gi
 | 22 Dec | Claude Code | Generated the engine, simulator, hub, API, web app, infrastructure and tests from the plan, phase by phase. | Ran every test locally and against the live URL. Reviewed the design choices (epoch fencing, HMAC RNG, register-then-replay). |
 | 22 Dec | Claude Code security review (automatic on each commit) | Flagged issues such as a WebSocket upgrade crash, fail-open configuration, rate-limit bypasses, moderation fail-open paths, SSRF in push endpoints, and caching of per-user data. | All fixed in follow-up commits (see the history). Two were accepted as documented trade-offs: CloudFront-to-origin traffic is HTTP (restricted to CloudFront plus a secret header), and the test admin login is public. |
 | 22 Dec | AI evals | The template self-consistency eval caught real bugs in the Ask templates ("0 no-balls" was rejected; a score appeared without its facts). | Fixed the guard and templates; 106/106 evals pass. |
-| 22 Dec | Claude Code (audit of the live link) | Found that AI commentary had silently used up its daily quota, that Ask answered "How many runs did Virat Kohli score?" with the team score, and that the guard accepted "9 off 21" when the truth was 21 off 9. | Wrote failing evals first, then fixed them: 10-over commentary blocks, unknown names are refused, numbers are checked against what they count. 185/185 evals pass. |
+| 22 Dec | Claude Code (audit of the live link) | Found that AI commentary had silently used up its daily quota, that Ask answered "How many runs did Virat Kohli score?" with the team score, and that the guard accepted "9 off 21" when the truth was 21 off 9. | Wrote failing evals first, then fixed them: 10-over commentary blocks, unknown names are refused, numbers are checked against what they count. 192/192 evals pass. |
 
 ## More
 

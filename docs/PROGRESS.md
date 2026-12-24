@@ -2,6 +2,10 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-24 (final): submission
+- Commentary guard now also rejects phrases about other balls ("another", "off the mark", "begins his spell"), which one ball's data can't support. 192 evals, 90 tests pass.
+- `docs/SUBMISSION.md` holds the final form text. The user is submitting today. The live link must stay up until 31 Jan; live-smoke watches it every 3 hours.
+
 ## 2026-12-24 (afternoon): verified live, chat hardening
 - **Verified on the live link:** contract suite 10/10 (50 clients, p99 38 ms). AI commentary works: 26 of 26 balls after a 13 s warm-up, from one Gemini call. "How many runs did Virat Kohli score?" is refused.
 - **Chat (from the automated security review):** one network can use at most 15 LLM checks a minute, so it can't use up everyone's moderation budget; blocked messages have their own flood cap; the local filter now blocks adverts and links when the AI moderator is unavailable.
