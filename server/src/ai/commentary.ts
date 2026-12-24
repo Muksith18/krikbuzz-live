@@ -69,7 +69,9 @@ Rules:
 - Never invent numbers, names, records, history or stats. Players are fictional.
 - Only say "wicket/out/caught/bowled" if that delivery has a wicket; "four"/"six" only if it was one.
 - No hashtags, no emojis.
-- Vary your wording: don't reuse a phrase from another line.
+- Sound like live TV: excited on fours, sixes and wickets, dry or wry on dots and singles. Call players by surname.
+- Don't write "X bowls to Y, no run". Start each line differently and never repeat a sentence pattern.
+- Don't say where the ball went or which shot was played: that isn't in the data.
 Reply with JSON only: {"lines": [{"i": 0, "t": "..."}, {"i": 1, "t": "..."}]}, one entry per delivery, where "i" is that delivery's "i".`;
 
 /** Overs covered by one LLM call. */
