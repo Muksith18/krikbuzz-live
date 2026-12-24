@@ -2,6 +2,13 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-24 (afternoon): verified live, chat hardening
+- **Verified on the live link:** contract suite 10/10 (50 clients, p99 38 ms). AI commentary works: 26 of 26 balls after a 13 s warm-up, from one Gemini call. "How many runs did Virat Kohli score?" is refused.
+- **Chat (from the automated security review):** one network can use at most 15 LLM checks a minute, so it can't use up everyone's moderation budget; blocked messages have their own flood cap; the local filter now blocks adverts and links when the AI moderator is unavailable.
+- Commentary prompt: livelier, more varied lines.
+- **Known limit:** while the LLM is unavailable, subtle abuse in scripts the word list doesn't cover (e.g. Devanagari) can be published until the background re-check.
+- **Next:** small daily commits, walkthrough rehearsal, confirm the 26 vs 27 Dec deadline, submit.
+
 ## 2026-12-24: audit fixes (written 22 Dec, committed and deployed 24 Dec)
 185 evals, 88 tests, 10/10 contract tests against a local server, typecheck and build pass. Before this deploy, only 101 of about 70,000 live commentary lines were live AI.
 

@@ -84,7 +84,7 @@ The required endpoints keep their exact names and shapes. The problem statement 
 | Leaderboard | Defaults to `scope=all` (every game of the match); `?scope=game` gives the current game only. The response includes `me` when you send a token. |
 | Replay | `/ws?since=N` replays every ball after N (up to 2000, within the current and previous game; older balls are pruned and announced with `resync`). If `since` is ahead of the server, you get `resync`. |
 | WS messages | Only deliveries use `"type":"ball"` and `seq`. Commentary, chat, leaderboard and summary messages carry `ballSeq`, never `seq`. `?types=ball` gives a pure ball stream. |
-| Chat limits | 5 messages per 10 s per user (429 with `Retry-After`). Abuse on the blocklist always gets 422, even past the rate limit, and doesn't use a slot. Subtler abuse that only the LLM catches gets 422 too, but uses a slot. After 15 blocked messages in 10 minutes the sender is muted for 10 minutes (403 for clean messages). If the LLM is slow, a stricter local filter decides, and a published message is re-checked in the background; if it's then flagged, a `chat_removed` event retracts it. |
+| Chat limits | 5 messages per 10 s per user (429 with `Retry-After`). Abuse on the blocklist gets 422 even past the rate limit, and doesn't use a slot (its own flood cap is 60 a minute). Subtler abuse that only the LLM catches gets 422 too, but uses a slot. After 15 blocked messages in 10 minutes the sender is muted for 10 minutes (403 for clean messages). If the LLM is slow, a stricter local filter decides, and a published message is re-checked in the background; if it's then flagged, a `chat_removed` event retracts it. |
 | Ask | Works without logging in, scoped to the current game ("In game N, innings I: …"). It refuses with a fixed sentence containing no numbers. |
 | Errors | Always `{"error": "...", "code": "..."}`. Input is lenient (numeric strings are accepted, unknown keys ignored); output is exact. |
 
@@ -103,7 +103,7 @@ pnpm --filter @krikbuzz/server dev       # http://localhost:8080 (serves the web
 ## Tests
 
 ```bash
-pnpm test                                   # 88 unit + integration tests (PGlite + in-memory bus)
+pnpm test                                   # 90 unit + integration tests (PGlite + in-memory bus)
 pnpm test:evals                             # 185 AI evals (grounding, router questions, unknown names, injection, fallbacks)
 TARGET_URL=https://dd4c7lc3oddv8.cloudfront.net pnpm test:contract      # contract suite vs any deployment
 TARGET_URL=https://dd4c7lc3oddv8.cloudfront.net CLIENTS=500 pnpm test:load   # load + reconnect test
