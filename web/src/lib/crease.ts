@@ -11,6 +11,16 @@ export interface CreaseFigures {
   bowler: { name: string; wickets: number; runs: number; overs: string };
 }
 
+/** Runs and balls faced by one batter in these balls (one innings). */
+export function batterFigures(innings: Ball[], name: string): { name: string; runs: number; balls: number } {
+  const own = innings.filter((b) => b.batter === name);
+  return {
+    name,
+    runs: own.reduce((sum, b) => sum + b.batterRuns, 0),
+    balls: own.filter((b) => b.extras.type !== 'wide').length, // a wide is not a ball faced
+  };
+}
+
 export function creaseFigures(balls: Ball[]): CreaseFigures | null {
   const last = balls[balls.length - 1];
   if (!last) return null;
@@ -18,14 +28,7 @@ export function creaseFigures(balls: Ball[]): CreaseFigures | null {
 
   const batters = [last.batter, last.nonStriker]
     .filter((name) => name !== last.wicket?.playerOut)
-    .map((name) => {
-      const own = innings.filter((b) => b.batter === name);
-      return {
-        name,
-        runs: own.reduce((sum, b) => sum + b.batterRuns, 0),
-        balls: own.filter((b) => b.extras.type !== 'wide').length, // a wide is not a ball faced
-      };
-    });
+    .map((name) => batterFigures(innings, name));
 
   const bowled = innings.filter((b) => b.bowler === last.bowler);
   const legal = bowled.filter((b) => b.isLegal).length;
