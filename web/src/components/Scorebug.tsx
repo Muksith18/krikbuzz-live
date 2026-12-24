@@ -1,4 +1,5 @@
 import type { Ball, MatchSummary } from '@krikbuzz/shared';
+import { creaseFigures } from '../lib/crease';
 import { BallChip } from './BallChip';
 
 /**
@@ -16,6 +17,7 @@ export function Scorebug({ summary, balls }: { summary: MatchSummary; balls: Bal
       </section>
     );
   }
+  const crease = creaseFigures(balls)!;
   const thisOver = balls.filter((b) => b.gameNo === last.gameNo && b.innings === last.innings && b.over === last.over);
   const legalInOver = thisOver.filter((b) => b.isLegal).length;
   const emptySlots = Math.max(0, 6 - legalInOver);
@@ -74,19 +76,30 @@ export function Scorebug({ summary, balls }: { summary: MatchSummary; balls: Bal
         </div>
       </div>
       <div className="border-t border-line bg-stand-2/60 px-3 py-2.5 sm:px-5 sm:py-3">
-        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-          <h3 className="text-sm text-haze">This over (over {last.over})</h3>
-          <p className="flex min-w-0 gap-3 text-sm">
-            <span className="min-w-0 truncate">
-              <span className="text-haze">Bat </span>
-              <span className="font-semibold">{last.isWicket ? 'new batter' : last.batter}</span>
-            </span>
-            <span className="min-w-0 truncate">
-              <span className="text-haze">Bowl </span>
-              <span className="font-semibold">{last.bowler}</span>
-            </span>
-          </p>
-        </div>
+        <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 text-sm tabular">
+          {crease.batters.map((b) => (
+            <div key={b.name} className="contents">
+              <dt className="min-w-0 truncate font-semibold">
+                <span className="sr-only">Batter </span>
+                {b.name}
+              </dt>
+              <dd className="text-right">
+                <span className="font-semibold">{b.runs}</span> <span className="text-haze">({b.balls})</span>
+              </dd>
+            </div>
+          ))}
+          {last.isWicket && score.wickets < 10 && <dt className="col-span-2 text-haze">New batter coming in</dt>}
+          <dt className="min-w-0 truncate text-haze">
+            Bowling: <span className="font-semibold text-floodlight">{crease.bowler.name}</span>
+          </dt>
+          <dd className="text-right">
+            <span className="font-semibold">
+              {crease.bowler.wickets}/{crease.bowler.runs}
+            </span>{' '}
+            <span className="text-haze">({crease.bowler.overs})</span>
+          </dd>
+        </dl>
+        <h3 className="mt-2 text-sm text-haze">This over (over {last.over})</h3>
         <ol className="mt-2 flex flex-wrap items-center gap-2" aria-label={`This over: ${thisOver.length} deliveries`}>
           {thisOver.map((b) => (
             <li key={b.seq}>

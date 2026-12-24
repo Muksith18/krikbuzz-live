@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { ErrorState, Skeleton } from './States';
 
@@ -22,11 +22,18 @@ interface Card {
 export function ScorecardView({ matchId, version }: { matchId: string; version: number }) {
   const [card, setCard] = useState<Card | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** newest version already shown for this match, so a slow, older reply can't overwrite it */
+  const shown = useRef({ matchId, version: -1 });
 
   useEffect(() => {
-    const ctrl = new AbortController();
-    api<Card>(`/api/matches/${encodeURIComponent(matchId)}/scorecard`, { signal: ctrl.signal })
+    if (shown.current.matchId !== matchId) shown.current = { matchId, version: -1 };
+    const isOld = () => shown.current.matchId !== matchId || version < shown.current.version;
+    // Not aborted when the next ball arrives: on a slow phone network a request can take
+    // longer than a ball (2.2 s), and aborting each one would mean the card never loads.
+    api<Card>(`/api/matches/${encodeURIComponent(matchId)}/scorecard`)
       .then((c) => {
+        if (isOld()) return;
+        shown.current.version = version;
         setCard(c);
         setError(null);
         try {
@@ -36,12 +43,11 @@ export function ScorecardView({ matchId, version }: { matchId: string; version: 
         }
       })
       .catch((err) => {
-        if (err.name === 'AbortError') return;
+        if (isOld()) return;
         const saved = localStorage.getItem(`kb_scorecard_${matchId}`);
         if (saved && !card) setCard(JSON.parse(saved).card);
         setError(err instanceof ApiError ? err.message : 'Could not load the scorecard.');
       });
-    return () => ctrl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matchId, version]);
 

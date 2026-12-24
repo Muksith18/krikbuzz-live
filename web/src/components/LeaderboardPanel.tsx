@@ -7,7 +7,7 @@ import { EmptyState, ErrorState, Skeleton } from './States';
 
 export function LeaderboardPanel({ matchId, subscribe }: { matchId: string; subscribe: (fn: (m: FeedMessage) => void) => () => void }) {
   const { user } = useAuth();
-  const [scope, setScope] = useState<'all' | 'game'>('all');
+  const [scope, setScope] = useState<'all' | 'game'>('game');
   const [rows, setRows] = useState<LeaderboardRow[] | null>(null);
   const [me, setMe] = useState<LeaderboardRow | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +33,7 @@ export function LeaderboardPanel({ matchId, subscribe }: { matchId: string; subs
           Leaderboard
         </h2>
         <div role="group" aria-label="Leaderboard scope" className="flex rounded-lg bg-stand p-1 text-sm">
-          {(['all', 'game'] as const).map((s) => (
+          {(['game', 'all'] as const).map((s) => (
             <button key={s} type="button" aria-pressed={scope === s} onClick={() => setScope(s)} className={`min-h-9 rounded-md px-3 ${scope === s ? 'bg-floodlight font-semibold text-night' : 'text-haze'}`}>
               {s === 'all' ? 'All games' : 'This game'}
             </button>

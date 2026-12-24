@@ -16,8 +16,8 @@ interface StatusData {
     enabled: boolean;
     providers: Record<string, boolean>;
     openBreakers: string[];
-    stats: { calls: number; ok: number; failed: number; skippedBudget: number };
-    commentary: { aiLines: number; templateLines: number; rejectedByGuard: number; overCalls: number };
+    stats: { calls: number; ok: number; failed: number; skippedBudget: number; skippedDaily: number };
+    commentary: { aiLines: number; templateLines: number; rejectedByGuard: number; blockCalls: number; replans: number };
     ask: { asked: number; refused: number; llmPhrased: number; guardRejected: number };
   };
   memoryMb: number;
@@ -108,7 +108,7 @@ export function Status() {
               <dd>
                 {s.ai.stats.ok} / {s.ai.stats.failed}
               </dd>
-              <dt className="text-haze">Commentary lines: AI / template</dt>
+              <dt className="text-haze">Commentary lines: live AI / pre-written</dt>
               <dd>
                 {s.ai.commentary.aiLines} / {s.ai.commentary.templateLines}
               </dd>
@@ -118,6 +118,8 @@ export function Status() {
               <dd>
                 {s.ai.ask.asked - s.ai.ask.refused} / {s.ai.ask.refused}
               </dd>
+              <dt className="text-haze">Calls skipped by the free-tier daily cap</dt>
+              <dd>{s.ai.stats.skippedDaily}</dd>
               <dt className="text-haze">Open circuit breakers</dt>
               <dd>{s.ai.openBreakers.length ? s.ai.openBreakers.join(', ') : 'none'}</dd>
             </dl>
