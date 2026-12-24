@@ -2,6 +2,11 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-24 (night): SonarCloud quality gate
+- Fixed: third-party CI actions pinned to a commit, `randomUUID()` for rate-limit slot ids, unhandled promises marked, a checked `since` in the WebSocket URL, full path to docker in the failover test, and versioning plus HTTPS-only access for the backup bucket.
+- Accepted with the reason in the code (`NOSONAR`): the origin's public IP, no access logs on CloudFront or the backup bucket, and the offline copy of the public scorecard in localStorage.
+- **Not applied yet:** the `infra/aws.yml` bucket changes need a CloudFormation stack update. The live site doesn't depend on them.
+
 ## 2026-12-24 (night): repo-wide error sweep
 - ARCHITECTURE.md: the ball-flow diagram didn't render on GitHub (Mermaid treats `;` as a line end). Fixed, plus details that no longer matched the code. All 3 diagrams checked with Mermaid 11.
 - CI: actions moved to Node 24 versions (deprecation warnings). `pnpm typecheck` now covers `tests/` too.
