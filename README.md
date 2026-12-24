@@ -104,7 +104,7 @@ pnpm --filter @krikbuzz/server dev       # http://localhost:8080 (serves the web
 ## Tests
 
 ```bash
-pnpm test                                   # 95 unit + integration tests (PGlite + in-memory bus)
+pnpm test                                   # 100 unit + integration tests (PGlite + in-memory bus)
 pnpm test:evals                             # 192 AI evals (grounding, router questions, unknown names, injection, fallbacks)
 TARGET_URL=https://dd4c7lc3oddv8.cloudfront.net pnpm test:contract      # contract suite vs any deployment
 TARGET_URL=https://dd4c7lc3oddv8.cloudfront.net CLIENTS=500 pnpm test:load   # load + reconnect test

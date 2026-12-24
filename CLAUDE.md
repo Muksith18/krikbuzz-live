@@ -1,6 +1,6 @@
 # Krikbuzz Live: context for every Claude chat
 
-**Read `docs/PROGRESS.md` before you start. Append to it before you stop.** The full plan is in `docs/PLAN.md`; when it and this file disagree, the plan wins.
+**Read `docs/PROGRESS.md` before you start. Append to it before you stop.** `ARCHITECTURE.md` describes the code as it is now. `docs/PLAN.md` is the original plan; where the build differs, `docs/PROGRESS.md` says why.
 
 ## What this is
 This is the India AI Open Round 2 entry (Full Stack, Build): **Krikbuzz Live**, a real-time cricket match centre with AI.
@@ -30,7 +30,7 @@ This is the India AI Open Round 2 entry (Full Stack, Build): **Krikbuzz Live**, 
 ## Architecture (see ARCHITECTURE.md)
 - **One Node 22 + TypeScript service** (Fastify, `ws`) serves the SPA, `/api` and `/ws` from one origin.
 - It runs as **2 replicas** behind Caddy, on **one EC2 instance** (Docker Compose) **behind CloudFront**, which supplies the live HTTPS URL.
-- Postgres stores everything. Redis handles pub/sub, the ring buffer, rate limits, the leader lock and the leaderboard cache.
+- Postgres stores everything. Redis handles pub/sub, the ring buffer, rate limits, the leader lock and the daily AI quotas. The leaderboard is computed in SQL.
 - Locally and in tests, with no `REDIS_URL`, in-memory adapters replace Redis, and **PGlite** stands in for Postgres. Docker is not installed on the dev machine; the compose stack runs in CI.
 - **Simulator:** only the leader instance runs it, under a Redis lock with **epoch fencing** on the ball insert. One ball every **2.2 s**, forever. `seq` never resets; each new game increments `game_no`. The RNG is `HMAC(SIM_SEED_SECRET, gameNo‖seq)`: deterministic for failover, unpredictable to fans.
 - **Replay order:**
@@ -39,14 +39,14 @@ This is the India AI Open Round 2 entry (Full Stack, Build): **Krikbuzz Live**, 
   3. send them
   4. flush the buffered live events, skipping any already sent
   5. send `replay_done`
-- **AI:** Groq first, then Gemini, then deterministic templates. **Every AI text passes `groundingGuard`** (numbers, names and event words must exist in the facts) or the template is used instead.
-  - Ask: unknown names are refused, then a deterministic intent router, then SQL facts, then optional LLM phrasing, then the guard.
+- **AI:** each purpose has its own provider chain over Gemini and Groq (`CHAINS` in `server/src/ai/gateway.ts`), with deterministic templates behind it. **Every AI text passes `groundingGuard`** (numbers, names and event words must exist in the facts) or the template is used instead.
+  - Ask: unknown names are refused, then a deterministic intent router, then facts computed from the scorecard, then optional LLM phrasing, then the guard.
   - Commentary: one LLM call per 10 overs, planned ahead from the seed (planned balls are never exposed to fans); never blocks the feed. Fallback: the AI-written line bank in `server/src/ai/templates.ts`.
 
 ## Conventions
 - pnpm workspaces: `shared/` (types and zod schemas), `server/`, `web/` (React, Vite, Tailwind), `infra/`, `tests/`.
-- TypeScript strict. zod at every input boundary, never `.strict()`. Raw SQL through the small `Db` interface (`server/src/db`); migrations are plain `.sql` files.
-- Tests: `pnpm test` (Vitest unit tests), `pnpm test:contract` (with `BASE_URL`), `pnpm test:load`, `pnpm test:evals`.
+- TypeScript strict. zod at every input boundary, never `.strict()`. Raw SQL through the small `Db` interface (`server/src/db`); migrations live in `server/src/db/migrations.ts` (append only).
+- Tests: `pnpm test` (Vitest unit tests), `pnpm test:contract` (with `TARGET_URL`), `pnpm test:load`, `pnpm test:evals`.
 - Commits: small, meaningful, conventional style (`feat:`, `fix:`, `test:`, `docs:`), **several per day**, as GitHub user **Muksith18**. Repo: `Muksith18/krikbuzz-live` (public).
 - **Secrets:** never in the repo. Production secrets live in AWS SSM Parameter Store (`/krikbuzz/*`, region ap-south-1). Only `.env.example` is committed. gitleaks runs in CI.
 

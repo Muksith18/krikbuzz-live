@@ -10,7 +10,7 @@ flowchart LR
   end
   F -- HTTPS + WSS --> CF
   T -- HTTPS + WSS --> CF
-  CF[CloudFront<br/>d...cloudfront.net<br/>/api/* + /ws* uncached<br/>static assets cached]
+  CF["CloudFront (HTTPS + WSS)<br/>API and WebSocket: not cached<br/>static assets: cached"]
   CF -- HTTP + X-Origin-Verify<br/>SG: CloudFront prefix list only --> CAD
   subgraph EC2["EC2 t4g.medium (ap-south-1), Docker Compose"]
     CAD[Caddy<br/>least_conn, health 1 s]
@@ -24,12 +24,12 @@ flowchart LR
     A1 --> P
     A2 --> P
   end
-  A1 -. "LLM (timeouts, breakers)" .-> G[Groq, then Gemini]
-  A2 -. push .-> WP[Browser push services]
+  EC2 -. "LLM (timeouts, breakers)" .-> G[Gemini and Groq]
+  EC2 -. "wicket push (leader only)" .-> WP[Browser push services]
   P -. nightly pg_dump .-> S3[(S3 backups)]
 ```
 
-**One Node service** serves the SPA, `/api` and `/ws` from one origin, so there is no CORS and no cross-domain WebSocket. It runs as **2 replicas** behind Caddy (G1). Each replica holds its own WebSocket fans; a ball bowled by the leader on app-1 reaches fans on app-2 through **Redis pub/sub**.
+**One Node service** serves the SPA, `/api` and `/ws` from one origin, so the app needs no cross-origin requests. It runs as **2 replicas** behind Caddy (G1). Each replica holds its own WebSocket fans; a ball bowled by the leader on app-1 reaches fans on app-2 through **Redis pub/sub**.
 
 ## How a ball flows (M2 + M3)
 
@@ -42,16 +42,18 @@ sequenceDiagram
   participant H2 as Hub app-2
   participant F as Fans
   L->>L: nextBall(state, HMAC rng(seq)), commentary = cached AI line or pre-written line
-  L->>PG: BEGIN; UPDATE matches SET last_seq=last_seq+1 ... WHERE last_seq=$expected AND leader_epoch<=$epoch; INSERT ball; COMMIT
-  L->>R: RPUSH ring (keep 2000), then PUBLISH ev:demo <ball JSON>
+  L->>PG: One transaction: fenced UPDATE of matches.last_seq, then INSERT the ball
+  L->>R: RPUSH to the ring buffer (keep 2000), then PUBLISH the ball JSON on ev:demo
   R-->>H1: ball
   R-->>H2: ball
-  H1->>F: same serialized buffer to every socket (< 50 ms p50)
+  H1->>F: same serialized buffer to every socket (p50 under 50 ms)
   H2->>F: same serialized buffer to every socket
-  L->>PG: (after-ball hooks, leader only) score the over, bots, push, innings summary
+  L->>PG: After-ball hooks, leader only: score the over, bots, wicket push, innings summary
 ```
 
+- **Fencing:** the `UPDATE` only matches `WHERE last_seq = $expected AND leader_epoch <= $epoch`. If it matches no row, another leader is ahead, and nothing is written.
 - **Sequencing:** `seq` comes from the fenced `UPDATE … RETURNING`, so it is unique and strictly increasing per match, forever. It never resets between looping games; `game_no` increments instead.
+- **The match page's extra stats** (key stats, over summaries, graphs) are counted in the browser from the same balls (`web/src/lib/matchStats.ts`) and tested against the server's scorecard.
 - **The scoreboard is derived, never stored.** `applyBall()` folds balls into a state (runs, wickets, legal-ball overs, run rate, cards, partnerships). Property tests over 40 seeded games prove that Σ runs = score, that the number of legal balls matches the overs, and so on.
 - **Leader election:** Redis `SET NX PX 500`, renewed every 100 ms. On acquire, `INCR sim:epoch` gives the leader its epoch, which works as a **fencing token**: a paused or zombie leader can never write a ball (tests cover `kill -9` and the zombie case).
 - **Cadence:** every 2.2 s, scheduled from the previous due time so it doesn't drift. Worst case on a hard crash: 2.2 + 0.5 + 0.05 ≈ **2.8 s**, under the required 3 s.
@@ -73,6 +75,7 @@ Because the socket is registered **before** the history is read, no ball can fal
 erDiagram
   users ||--o{ predictions : makes
   users ||--o{ chat_messages : writes
+  matches ||--o{ chat_messages : has
   matches ||--o{ games : loops
   matches ||--o{ balls : "seq (PK match_id, seq)"
   games ||--o{ balls : game_no
@@ -108,8 +111,19 @@ erDiagram
     jsonb data
     text commentary
   }
+  games {
+    text match_id PK
+    int game_no PK
+    text team_a
+    text team_b
+    int start_seq
+    timestamptz ended_at
+    text result
+  }
   predictions {
     text id PK
+    text match_id FK
+    text user_id FK
     int game_no
     int innings
     int over_no
@@ -118,14 +132,28 @@ erDiagram
     text status
   }
   over_results {
+    text match_id PK
+    int game_no PK
+    int innings PK
+    int over_no PK
     int runs
     text bucket
     int ball_seq
   }
   chat_messages {
     text id PK
+    text match_id FK
+    text user_id FK
     text text
     text status
+  }
+  innings_summaries {
+    text match_id PK
+    int game_no PK
+    int innings PK
+    text headline
+    jsonb highlights
+    bool ai_generated
   }
 ```
 
@@ -145,25 +173,25 @@ Other tables: `moderation_log`, `push_subscriptions`, `ai_calls` (provider, late
   - every capitalised name must be a player or team from the facts;
   - event words must match what happened ("wicket" only on a wicket, "six" only on a six).
 
-  Anything that fails falls back to a **deterministic template**.
+  Anything that fails is replaced by a **template answer** (Ask, summaries) or a **pre-written line** (commentary).
 - **Commentary:** the simulator is deterministic (same seed, same state, same balls), so the leader works out the next **10 overs** and asks the LLM for all their lines in **one call**, about 33 s before the current block runs out. Each line is guarded against **that ball's facts only** and cached with the ball's **signature**. At bowling time the line is a cache lookup (capped at 50 ms), so the feed never waits for the LLM. If an admin inject changes a ball, the signature no longer matches: the rest of the block is dropped and planned again, at most once a minute. Planned balls go only to the LLM provider and our own cache; fans get nothing about a ball until it is bowled. With no AI line ready, a bank of lines written by AI ahead of time is used.
 - **Ask:**
-  1. Any word that is neither match vocabulary nor one of this game's names ("Kohli", "Pakistan") stops the regex router from answering. A deterministic regex router maps the question to one of 27 whitelisted intents. The LLM classifier is only a fallback and can only pick from the same list.
+  1. Any word that is neither match vocabulary nor one of this game's names ("Kohli", "Pakistan") stops the regex router from answering. Otherwise it maps the question to one of 27 whitelisted intents. The LLM classifier is only a fallback for unclear questions: it can only pick from the same list, and code refuses if the person it names isn't in this game.
   2. Code computes the facts from the folded scorecard.
   3. A template answer is built.
   4. Optionally, the LLM rephrases it. It sees **only the intent and the facts, never the user's raw question**, and its output must pass the guard.
   5. Out-of-scope questions and prompt injections get one fixed refusal that contains no numbers.
 - **Moderation:**
   1. A local blocklist runs first, instantly, and works with no LLM. It handles leetspeak, Hinglish, confusable letters, and a cricket-slang allowlist.
-  2. The atomic rate limit is applied.
-  3. The LLM checks the message against an explicit written policy, with a 1.5 s budget. If the LLM is down, a **stricter local filter** decides; a published message is re-checked later; if the re-check flags it, it is retracted with `chat_removed`.
+  2. The atomic rate limit is applied (5 messages per 10 s).
+  3. The LLM checks the message against an explicit written policy, with a 1.5 s budget and at most 15 checks a minute per network. If the LLM is unavailable, a **stricter local filter** decides. If the LLM was slow or down, the published message is re-checked in the background and retracted with `chat_removed` if it is flagged.
 - **Quotas (free tiers):**
-  - per-purpose provider chains (commentary on Gemini only (a 10-over block is too big for Groq's free tokens-per-minute limit); summaries Gemini-first; moderation on its own safety model; Ask on `gpt-oss-120b`);
+  - per-purpose provider chains (commentary: Gemini only, because a 10-over block is too big for Groq's free tokens-per-minute limit; summaries: Gemini first; moderation: its own safety model; Ask: `gpt-oss-120b`);
   - Redis-held daily caps per model, with a share reserved for moderation;
   - 429 back-off that honours the provider's reset headers;
   - AI commentary and summaries only while fans are watching.
 - **Fictional players and teams**, so a model has no real career stats to leak.
-- The evals (`tests/ai-evals`) use a scripted LLM to prove: hallucinated numbers and names are rejected, 60 router questions (including injections) route correctly, and every template passes the guard.
+- The evals (`tests/ai-evals`) use a scripted LLM to prove: hallucinated numbers and names are rejected, questions about people or matches outside the data are refused, prompt injections fail, and every template and pre-written line passes the guard.
 
 ## Trade-offs (honest)
 
@@ -179,7 +207,7 @@ Other tables: `moderation_log`, `push_subscriptions`, `ai_calls` (provider, late
 ## What breaks first at 100,000 fans (in order)
 
 1. **LLM quota for Ask and moderation.** It's per-request, so it scales with users, not balls. Fixes:
-   - answer cache keyed by `(intent, args, ballSeq)` (already in place), so 100k people asking "top scorer?" cost one LLM call per ball;
+   - answer cache keyed by `(intent, args, ballSeq)` (already in place), so 100k people asking "top scorer?" cost at most one LLM call per ball on each replica;
    - deterministic templates as the default;
    - moderation sampling plus the blocklist;
    - a paid tier with batching.
@@ -187,7 +215,7 @@ Other tables: `moderation_log`, `push_subscriptions`, `ai_calls` (provider, late
    - shard chat into rooms of about 1k fans;
    - slow mode;
    - show a sample to everyone and full chat to friends only.
-3. **Sockets per node.** Measured on one t4g.medium: 1000 clients at p99 309 ms, still well under 1 s. At about 20-30k sockets per node, the limits become memory (about 30-50 KB per socket), file descriptors and event-loop send time. Fixes:
+3. **Sockets per node.** Measured on one t4g.medium: 1000 clients at p99 174 ms from inside AWS (309 ms from a laptop), still well under 1 s. At about 20-30k sockets per node, the limits become memory (about 30-50 KB per socket), file descriptors and event-loop send time. Fixes:
    - horizontal WebSocket tier behind a load balancer (this code already shares state through Redis);
    - raise ulimits;
    - per-instance connection cap with a "busy" redirect.

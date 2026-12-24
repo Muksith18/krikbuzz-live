@@ -1,6 +1,8 @@
 # Krikbuzz Live: Build Plan v3 (India AI Open, Round 2, Full Stack)
 _v3 applies two rounds of rubric review by a reviewer agent (round 1: about 70 (+15); round 2: about 85 (+24); v3 target: 98–100 (+26–30))._
 
+> This is the original plan, kept as a record. The code differs in places: `ARCHITECTURE.md` describes it as built, and `docs/PROGRESS.md` explains each change.
+
 ## Context
 This is the Round 2 build for India AI Open: **Krikbuzz Live**, a live cricket match centre with AI. Submissions close **Sun 27 Dec, 11:59 PM IST**. Today is 22 Dec. The live link must stay up until **31 Jan**.
 

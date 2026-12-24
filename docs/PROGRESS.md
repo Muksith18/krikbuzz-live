@@ -2,6 +2,12 @@
 
 New entries go at the top. Each entry has: date and time (IST), what was done, next steps, known issues, and gate results.
 
+## 2026-12-24 (night): repo-wide error sweep
+- ARCHITECTURE.md: the ball-flow diagram didn't render on GitHub (Mermaid treats `;` as a line end). Fixed, plus details that no longer matched the code. All 3 diagrams checked with Mermaid 11.
+- CI: actions moved to Node 24 versions (deprecation warnings). `pnpm typecheck` now covers `tests/` too.
+- Flaky live-smoke test: it now waits for the next game when no over is open for predictions (the 22 Dec failure).
+- Dependencies: `pnpm audit` is clean (`@fastify/static` 10, Vitest 4, pinned transitive fixes in `pnpm-workspace.yaml`). `@fastify/static` 10 changed `setHeaders`; `tests/integration/static.test.ts` now covers page serving.
+
 ## 2026-12-24 (evening): four match-page features inspired by Cricbuzz
 - Key stats strip (partnership, last wicket, last 5 overs), over summary cards, a wickets / fours and sixes filter, and two graphs with a table view on the Scorecard tab.
 - All counted in the browser from balls the page already has: no new endpoints, libraries or AI calls. `tests/unit/match-stats.test.ts` checks them against the server's scorecard after every ball.
