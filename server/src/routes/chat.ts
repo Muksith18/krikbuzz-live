@@ -1,13 +1,15 @@
 /**
  * Fan chat. Pipeline for POST, in order:
  *  1. validate (1-280 chars, control chars stripped)      400
- *  2. muted?                                              403
- *  3. local blocklist (instant, works without the LLM)    422  (doesn't use a rate-limit slot)
- *  4. reserve a rate-limit slot: 5 per 10 s per user      429  (atomic in Redis, across replicas)
- *  5. LLM moderation, 800 ms budget                       422  (slot given back)
- *     - LLM slow/down => FAIL OPEN: publish, re-check in the background,
- *       and retract with a `chat_removed` event if it is flagged later
- *  6. store + broadcast to every fan of the match         201
+ *  2. local blocklist (instant, works without the LLM)    422  (before every limit, so abuse is
+ *                                                               always 422; doesn't use a slot)
+ *  3. muted?                                              403
+ *  4. attempt caps per account and per network            429  (flood protection)
+ *  5. reserve a rate-limit slot: 5 per 10 s per user      429  (atomic in Redis, across replicas)
+ *  6. LLM moderation, 1.5 s budget                        422  (the slot stays used)
+ *     - LLM slow/down => a STRICTER local filter decides (422 or publish), the message is
+ *       re-checked in the background, and retracted with `chat_removed` if it is flagged
+ *  7. store + broadcast to every fan of the match         201
  */
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -15,13 +17,15 @@ import { z } from 'zod';
 import { chatSchema, type ChatMessage } from '@krikbuzz/shared';
 import type { AppContext } from '../context';
 import { checkBlocklist, checkStrict } from '../chat/blocklist';
-import { moderateWithLlm } from '../chat/moderation';
+import { moderateWithLlm, type Verdict } from '../chat/moderation';
 import { HttpError, clientNetwork, parse, rateLimit, requireUser, type AuthedUser } from '../http';
 import { protectedEmails } from '../users/seed';
 import { requireMatch } from './matches';
 
 export const CHAT_LIMIT = 5;
 export const CHAT_WINDOW_MS = 10_000;
+/** Blocked messages within 10 minutes before the sender is muted for 10 minutes. */
+const MUTE_AFTER_BLOCKS = 15;
 
 async function logModeration(ctx: AppContext, matchId: string, userId: string, text: string, stage: string, reason: string) {
   await ctx.db
@@ -30,16 +34,16 @@ async function logModeration(ctx: AppContext, matchId: string, userId: string, t
 }
 
 /**
- * Log a block; after 5 blocks in 10 minutes the sender is muted for 10 minutes.
+ * Log a block; after MUTE_AFTER_BLOCKS blocks in 10 minutes the sender is muted for 10 minutes.
  * Publicly shared test accounts are muted per (account, IP) so one abuser can't
  * lock every grader out of the shared login.
  */
 async function onBlocked(ctx: AppContext, matchId: string, user: AuthedUser, text: string, stage: string, reason: string, ip: string) {
-  await logModeration(ctx, matchId, user.id, text, stage, reason);
   const shared = protectedEmails(ctx.config).includes(user.email);
   const strikeKey = shared ? `rl:blocks:${user.id}:${ip}` : `rl:blocks:${user.id}`;
-  const strike = await ctx.bus.rateReserve(strikeKey, `${Date.now()}-${Math.random()}`, 5, 10 * 60_000);
-  if (strike.ok) return;
+  const strike = await ctx.bus.rateReserve(strikeKey, `${Date.now()}-${Math.random()}`, MUTE_AFTER_BLOCKS, 10 * 60_000);
+  // Only counted blocks are logged, so a flood of abuse can't fill the database.
+  if (strike.ok) return logModeration(ctx, matchId, user.id, text, stage, reason);
   if (shared) await ctx.bus.set(`mute:${user.id}:${ip}`, '1', 10 * 60_000);
   else await ctx.db.query("UPDATE users SET muted_until = now() + interval '10 minutes' WHERE id = $1", [user.id]);
 }
@@ -66,9 +70,6 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.post<{ Params: { id: string } }>('/api/matches/:id/chat', async (req, reply) => {
     const user = await requireUser(ctx, req);
     const row = await requireMatch(ctx, req.params.id);
-    if (user.mutedUntil && user.mutedUntil.getTime() > Date.now()) {
-      throw new HttpError(403, 'MUTED', `You are muted until ${user.mutedUntil.toISOString()}`);
-    }
     const { text } = parse(chatSchema, req.body);
 
     // Abuse keys use the client NETWORK (IPv6 /64). Publicly shared test accounts are
@@ -76,24 +77,30 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
     const ip = clientNetwork(req);
     const shared = protectedEmails(ctx.config).includes(user.email);
     const who = shared ? `${user.id}:${ip}` : user.id;
-    if (await ctx.bus.get(`mute:${user.id}:${ip}`)) {
-      throw new HttpError(403, 'MUTED', 'You are muted for a few minutes after repeated blocked messages');
-    }
-    // Overall attempt caps (incl. blocked attempts), well below the shared moderation budget.
-    await rateLimit(ctx, `chat-attempt:${who}`, 10, 60_000, 'Too many chat attempts; wait a minute');
-    await rateLimit(ctx, `chat-attempt-ip:${ip}`, 30, 60_000, 'Too many chat attempts from this network; wait a minute');
-    // Shared accounts also have an account-wide ceiling, below the moderation budget.
-    if (shared) await rateLimit(ctx, `chat-attempt-shared:${user.id}`, 30, 60_000, 'This shared test account is busy; sign up for your own account');
-
     const local = checkBlocklist(text);
     if (local.blocked) {
       await onBlocked(ctx, row.id, user, text, 'blocklist', local.reason ?? 'blocked', ip);
       throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
     }
 
+    if (user.mutedUntil && user.mutedUntil.getTime() > Date.now()) {
+      throw new HttpError(403, 'MUTED', `You are muted until ${user.mutedUntil.toISOString()}`);
+    }
+    if (await ctx.bus.get(`mute:${user.id}:${ip}`)) {
+      throw new HttpError(403, 'MUTED', 'You are muted for a few minutes after repeated blocked messages');
+    }
+    // Flood caps. Generous on purpose: a whole hostel or a test run can share one network.
+    // Past the LLM budget, moderation falls back to the stricter local filter, never to none.
+    await rateLimit(ctx, `chat-attempt:${who}`, 60, 60_000, 'Too many chat attempts; wait a minute');
+    await rateLimit(ctx, `chat-attempt-ip:${ip}`, 400, 60_000, 'Too many chat attempts from this network; wait a minute');
+    // Shared accounts also have an account-wide ceiling.
+    if (shared) await rateLimit(ctx, `chat-attempt-shared:${user.id}`, 60, 60_000, 'This shared test account is busy; sign up for your own account');
+
     await rateLimit(ctx, `chat:${who}`, CHAT_LIMIT, CHAT_WINDOW_MS, 'Slow down: at most 5 messages every 10 seconds');
 
-    const verdict = await moderateWithLlm(ctx.ai, text, 1500);
+    // The hidden smoke-test match never uses AI quota: it gets the strict local filter.
+    const useLlm = row.id !== 'smoke';
+    const verdict: Verdict = useLlm ? await moderateWithLlm(ctx.ai, text, 1500) : { verdict: 'unavailable' };
     if (verdict.verdict === 'block') {
       // The slot stays used: LLM-blocked spam must cost the sender, not the shared AI budget.
       await onBlocked(ctx, row.id, user, text, 'llm', verdict.category, ip);
@@ -111,7 +118,7 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
 
     const message = await publishChat(ctx, row.id, user, text);
 
-    if (verdict.verdict === 'unavailable' && ctx.ai.enabled) {
+    if (verdict.verdict === 'unavailable' && useLlm && ctx.ai.enabled) {
       // Fail-open path: re-check with a relaxed timeout; retract if it turns out abusive.
       setTimeout(() => {
         void (async () => {

@@ -149,6 +149,28 @@ describe('M5 fan chat', () => {
     expect(r.status).toBe(201);
   });
 
+  it('abuse is always 422: when repeated, and right after a burst that hit the rate limit', async () => {
+    const abuser = await newFan('repeatabuser');
+    const say = async (text: string, token: string) => (await api(s.base, 'POST', '/api/matches/demo/chat', { text }, token)).status;
+    for (let i = 0; i < 10; i++) expect(await say('you are a stupid idiot', abuser.token), `abuse #${i + 1}`).toBe(422);
+    const burst = await newFan('burstfan');
+    for (let i = 0; i < 12; i++) await say(`hello ${i}`, burst.token);
+    expect(await say('you are a stupid idiot', burst.token)).toBe(422);
+  });
+
+  it('someone who keeps being abusive is muted (403 for clean messages)', async () => {
+    const fan = await newFan('muted');
+    for (let i = 0; i < 16; i++) await api(s.base, 'POST', '/api/matches/demo/chat', { text: 'idiot' }, fan.token);
+    const r = await api(s.base, 'POST', '/api/matches/demo/chat', { text: 'good over' }, fan.token);
+    expect(r).toMatchObject({ status: 403, body: { code: 'MUTED' } });
+  });
+
+  it('40 fans on one network can all chat in the same minute', async () => {
+    const fans = await Promise.all(Array.from({ length: 40 }, (_, i) => newFan(`crowd${i}`)));
+    const codes = await Promise.all(fans.map((f) => api(s.base, 'POST', '/api/matches/demo/chat', { text: 'come on!' }, f.token).then((r) => r.status)));
+    expect(codes.every((c) => c === 201), codes.join(' ')).toBe(true);
+  });
+
   it('needs auth to post (401) and validates the body (400)', async () => {
     expect((await api(s.base, 'POST', '/api/matches/demo/chat', { text: 'hi' })).status).toBe(401);
     const fan = await newFan('empty');
