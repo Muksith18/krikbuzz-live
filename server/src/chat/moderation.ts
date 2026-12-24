@@ -8,7 +8,7 @@ import { AiGateway, parseJsonReply, SAFETY_BLOCKED } from '../ai/gateway';
 
 const KNOWN = ['insult', 'profanity', 'hate', 'threat', 'sexual', 'spam'];
 /** Anything promotional: links, domain-like tokens, phone numbers, handles, payment/contact asks. */
-const PROMO = /https?:|www|[a-z0-9-]+\s*\.\s*[a-z]{2,}|\d[\d\s-]{6,}\d|@[a-z0-9_]{3,}|\b(upi|paytm|gpay|whatsapp|telegram|dm me|follow me|subscribe|promo|discount|offer|earn|crypto|bet|betting|casino)\b/i;
+export const PROMO = /https?:|www|[a-z0-9-]+\s*\.\s*[a-z]{2,}|\d[\d\s-]{6,}\d|@[a-z0-9_]{3,}|\b(upi|paytm|gpay|whatsapp|telegram|dm me|follow me|subscribe|promo|discount|offer|earn|crypto|bet|betting|casino)\b/i;
 
 export type Verdict = { verdict: 'allow' } | { verdict: 'block'; category: string } | { verdict: 'unavailable' };
 

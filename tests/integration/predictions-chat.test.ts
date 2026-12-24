@@ -165,6 +165,21 @@ describe('M5 fan chat', () => {
     expect(r).toMatchObject({ status: 403, body: { code: 'MUTED' } });
   });
 
+  it('without the AI moderator, adverts and links are blocked by the local filter', async () => {
+    const fan = await newFan('advertiser');
+    for (const text of ['join telegram for free tips', 'visit cheapbets.com now']) {
+      expect((await api(s.base, 'POST', '/api/matches/demo/chat', { text }, fan.token)).status, text).toBe(422);
+    }
+  });
+
+  it('a flood of abuse from one account is cut off with 429', async () => {
+    const fan = await newFan('flooder');
+    const codes: number[] = [];
+    for (let i = 0; i < 65; i++) codes.push((await api(s.base, 'POST', '/api/matches/demo/chat', { text: 'idiot' }, fan.token)).status);
+    expect(codes.slice(0, 60).every((c) => c === 422)).toBe(true);
+    expect(codes.slice(60).every((c) => c === 429)).toBe(true);
+  });
+
   it('40 fans on one network can all chat in the same minute', async () => {
     const fans = await Promise.all(Array.from({ length: 40 }, (_, i) => newFan(`crowd${i}`)));
     const codes = await Promise.all(fans.map((f) => api(s.base, 'POST', '/api/matches/demo/chat', { text: 'come on!' }, f.token).then((r) => r.status)));

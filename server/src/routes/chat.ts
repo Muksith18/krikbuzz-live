@@ -1,8 +1,9 @@
 /**
  * Fan chat. Pipeline for POST, in order:
  *  1. validate (1-280 chars, control chars stripped)      400
- *  2. local blocklist (instant, works without the LLM)    422  (before every limit, so abuse is
- *                                                               always 422; doesn't use a slot)
+ *  2. local blocklist (instant, works without the LLM)    422  (before the chat limits, so abuse
+ *                                                               is 422 even after a burst; its own
+ *                                                               flood cap is 60 a minute, then 429)
  *  3. muted?                                              403
  *  4. attempt caps per account and per network            429  (flood protection)
  *  5. reserve a rate-limit slot: 5 per 10 s per user      429  (atomic in Redis, across replicas)
@@ -17,7 +18,7 @@ import { z } from 'zod';
 import { chatSchema, type ChatMessage } from '@krikbuzz/shared';
 import type { AppContext } from '../context';
 import { checkBlocklist, checkStrict } from '../chat/blocklist';
-import { moderateWithLlm, type Verdict } from '../chat/moderation';
+import { moderateWithLlm, PROMO, type Verdict } from '../chat/moderation';
 import { HttpError, clientNetwork, parse, rateLimit, requireUser, type AuthedUser } from '../http';
 import { protectedEmails } from '../users/seed';
 import { requireMatch } from './matches';
@@ -45,7 +46,7 @@ async function onBlocked(ctx: AppContext, matchId: string, user: AuthedUser, tex
   // Only counted blocks are logged, so a flood of abuse can't fill the database.
   if (strike.ok) return logModeration(ctx, matchId, user.id, text, stage, reason);
   if (shared) await ctx.bus.set(`mute:${user.id}:${ip}`, '1', 10 * 60_000);
-  else await ctx.db.query("UPDATE users SET muted_until = now() + interval '10 minutes' WHERE id = $1", [user.id]);
+  else await ctx.db.query("UPDATE users SET muted_until = now() + interval '10 minutes' WHERE id = $1 AND (muted_until IS NULL OR muted_until < now())", [user.id]);
 }
 
 /** Store + broadcast a chat message (also used by the demo bots). */
@@ -79,6 +80,9 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
     const who = shared ? `${user.id}:${ip}` : user.id;
     const local = checkBlocklist(text);
     if (local.blocked) {
+      // Blocked messages have their own flood cap, checked before any database write.
+      await rateLimit(ctx, `chat-blocked:${user.id}:${ip}`, 60, 60_000, 'Too many blocked messages; wait a minute');
+      await rateLimit(ctx, `chat-blocked-ip:${ip}`, 400, 60_000, 'Too many blocked messages from this network; wait a minute');
       await onBlocked(ctx, row.id, user, text, 'blocklist', local.reason ?? 'blocked', ip);
       throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
     }
@@ -99,7 +103,9 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
     await rateLimit(ctx, `chat:${who}`, CHAT_LIMIT, CHAT_WINDOW_MS, 'Slow down: at most 5 messages every 10 seconds');
 
     // The hidden smoke-test match never uses AI quota: it gets the strict local filter.
-    const useLlm = row.id !== 'smoke';
+    // One network gets at most 15 LLM checks a minute (the whole service has 40 per replica), so
+    // nobody can use up everyone's moderation budget. Past that, the strict local filter decides.
+    const useLlm = row.id !== 'smoke' && (await ctx.bus.rateReserve(`rl:chat-llm:${ip}`, randomUUID(), 15, 60_000)).ok;
     const verdict: Verdict = useLlm ? await moderateWithLlm(ctx.ai, text, 1500) : { verdict: 'unavailable' };
     if (verdict.verdict === 'block') {
       // The slot stays used: LLM-blocked spam must cost the sender, not the shared AI budget.
@@ -109,7 +115,7 @@ export function chatRoutes(app: FastifyInstance, ctx: AppContext): void {
 
     // AI moderator unavailable (outage/quota): fall back to a STRICTER local filter.
     if (verdict.verdict === 'unavailable') {
-      const strict = checkStrict(text);
+      const strict = PROMO.test(text) ? { blocked: true, reason: 'advert or link' } : checkStrict(text);
       if (strict.blocked) {
         await onBlocked(ctx, row.id, user, text, 'strict', strict.reason ?? 'strict', ip);
         throw new HttpError(422, 'MESSAGE_BLOCKED', 'Message blocked by moderation: keep it about the cricket and be kind to other fans.');
