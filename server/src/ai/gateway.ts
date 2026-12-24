@@ -60,11 +60,12 @@ function retryAfterOf(res: Response): number | null {
 
 /** Provider order per purpose (see takeDaily for why they differ). */
 const CHAINS: Record<Purpose, Array<'groq' | 'gemini'>> = {
-  commentary: ['gemini', 'groq'],
+  // Gemini only: a 10-over block is bigger than Groq's free tokens-per-minute limit. The fallback is the line bank.
+  commentary: ['gemini'],
   moderation: ['groq', 'gemini'],
   ask: ['groq', 'gemini'],
   intent: ['groq', 'gemini'],
-  summary: ['groq', 'gemini'],
+  summary: ['gemini', 'groq'],
 };
 
 /** Requests per minute allowed per purpose (per instance). Ask > moderation > summary > commentary. */
@@ -88,7 +89,7 @@ export class AiGateway {
     return b;
   }
   private window = new Map<Purpose, number[]>();
-  stats = { calls: 0, ok: 0, failed: 0, skippedBudget: 0, byProvider: { groq: 0, gemini: 0 } as Record<string, number> };
+  stats = { calls: 0, ok: 0, failed: 0, skippedBudget: 0, skippedDaily: 0, byProvider: { groq: 0, gemini: 0 } as Record<string, number> };
   lastError: string | null = null;
 
   constructor(
@@ -123,7 +124,7 @@ export class AiGateway {
     }
     // Free tiers have small per-model DAILY quotas (Groq: 100 requests/day/model), so each
     // purpose has its own provider chain: commentary leans on Gemini, moderation has a
-    // dedicated safety model, Ask/summaries use the big model. Quotas never collide.
+    // dedicated safety model, Ask uses the big model. Summaries try Gemini first so they leave it alone. Quotas never collide.
     const providers = CHAINS[req.purpose].filter((p) => (p === 'groq' ? this.config.groqApiKey : this.config.geminiApiKey));
 
     for (const p of providers) {
@@ -131,7 +132,10 @@ export class AiGateway {
       if (br.openUntil > Date.now()) continue;
       const started = Date.now();
       const model = this.modelFor(p, req.tier);
-      if (!(await this.takeDaily(p, model, req.purpose))) continue;
+      if (!(await this.takeDaily(p, model, req.purpose))) {
+        this.stats.skippedDaily += 1;
+        continue;
+      }
       try {
         this.stats.calls += 1;
         const text = p === 'groq' ? await this.callGroq(model, req) : await this.callGemini(model, req);

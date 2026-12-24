@@ -131,7 +131,7 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
       const inn = after.innings[ball.innings - 1];
       if (inn?.complete && inn.lastSeq === ball.seq && ball.matchId === 'demo') {
         void (async () => {
-          const summary = await buildInningsSummary(ai, after, ball.innings);
+          const summary = await buildInningsSummary(watched ? ai : null, after, ball.innings);
           const inserted = await db.query(
             `INSERT INTO innings_summaries (match_id, game_no, innings, headline, highlights, ai_generated, ball_seq)
              VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING innings`,
@@ -245,7 +245,7 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
     // A token is optional; an invalid one just means an anonymous socket.
     const user = await userFromToken(ctx, token).catch(() => null);
     ws.on('message', (data) => {
-      // The only client message we understand is {type:"auth", token}; everything else is ignored.
+      // The only client message we understand is {type:"ping"}; everything else is ignored.
       try {
         const msg = JSON.parse(String(data)) as { type?: string };
         if (msg.type === 'ping') ws.send(JSON.stringify({ type: 'pong', t: Date.now() }));

@@ -8,7 +8,7 @@ import type { InningsSummary } from '@krikbuzz/shared';
 import type { GameState } from '../cricket/game';
 import { oversString } from '../cricket/game';
 import { AiGateway, parseJsonReply } from './gateway';
-import { groundingGuard, numbersIn, type GuardFacts } from './guard';
+import { groundingGuard, numbersIn, unitsIn, type GuardFacts } from './guard';
 
 interface Candidate {
   facts: Record<string, unknown>;
@@ -42,10 +42,12 @@ export function summaryCandidates(game: GameState, inningsNo: 1 | 2): { headline
   return { headline, candidates: c.slice(0, 3), headlineFacts };
 }
 
-function guardFacts(facts: Record<string, unknown>, names: string[], all: Candidate[], headlineFacts: Record<string, unknown>): GuardFacts {
+/** Each line is checked against its OWN facts, so one player's figures can't end up in another's sentence. */
+function guardFacts(facts: Record<string, unknown>, names: string[], headlineFacts: Record<string, unknown>): GuardFacts {
   const f = facts as Record<string, any>;
   return {
-    numbers: [...numbersIn(facts), ...numbersIn(headlineFacts), ...all.flatMap((c) => numbersIn(c.facts))],
+    numbers: numbersIn(facts),
+    units: unitsIn(facts),
     names: [...names, String(headlineFacts.team ?? '')],
     events: {
       wicket: (f.wickets ?? 0) > 0 || (Number(headlineFacts.wickets) || 0) > 0,
@@ -64,7 +66,8 @@ You get a draft headline and up to 3 highlights, each with its facts. Rewrite ea
 Use ONLY those facts; never add numbers, names, records or events. Keep numbers exactly as given. Each line under 25 words.
 Reply JSON only: {"headline":"...","highlights":["...","...","..."]}`;
 
-export async function buildInningsSummary(ai: AiGateway, game: GameState, inningsNo: 1 | 2): Promise<InningsSummary> {
+/** `ai` is null when nobody is watching: the template summary is stored and no quota is used. */
+export async function buildInningsSummary(ai: AiGateway | null, game: GameState, inningsNo: 1 | 2): Promise<InningsSummary> {
   const { headline, candidates, headlineFacts } = summaryCandidates(game, inningsNo);
   const base: InningsSummary = {
     matchId: game.matchId,
@@ -74,6 +77,7 @@ export async function buildInningsSummary(ai: AiGateway, game: GameState, inning
     highlights: candidates.map((c) => c.template),
     aiGenerated: false,
   };
+  if (!ai) return base;
   const r = await ai.complete({
     purpose: 'summary',
     tier: 'smart',
@@ -88,11 +92,11 @@ export async function buildInningsSummary(ai: AiGateway, game: GameState, inning
   const j = parseJsonReply<{ headline?: string; highlights?: unknown[] }>(r.text);
   if (!j) return base;
   let anyAi = false;
-  const hl = typeof j.headline === 'string' && groundingGuard(j.headline, guardFacts(headlineFacts, [String(headlineFacts.team)], candidates, headlineFacts), 'facts').ok ? j.headline : headline;
+  const hl = typeof j.headline === 'string' && groundingGuard(j.headline, guardFacts(headlineFacts, [String(headlineFacts.team)], headlineFacts), 'facts').ok ? j.headline : headline;
   if (hl !== headline) anyAi = true;
   const highlights = candidates.map((c, i) => {
     const line = Array.isArray(j.highlights) && typeof j.highlights[i] === 'string' ? (j.highlights[i] as string) : '';
-    const ok = line && groundingGuard(line, guardFacts(c.facts, c.names, candidates, headlineFacts), 'facts').ok;
+    const ok = line && groundingGuard(line, guardFacts(c.facts, c.names, headlineFacts), 'facts').ok;
     ai.recordGuard('summary', !!ok);
     if (ok) anyAi = true;
     return ok ? line : c.template;

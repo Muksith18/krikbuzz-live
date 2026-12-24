@@ -4,44 +4,19 @@
  *   pnpm test:evals
  */
 import { describe, expect, it } from 'vitest';
-import type { Ball } from '@krikbuzz/shared';
-import { AiGateway } from '../../server/src/ai/gateway';
 import { AskService, REFUSAL, buildAnswer, factsForGuard, route, type Intent } from '../../server/src/ai/ask';
 import { ballFacts, ballSignature, Commentator } from '../../server/src/ai/commentary';
 import { extractNumbers, groundingGuard } from '../../server/src/ai/guard';
 import { buildInningsSummary } from '../../server/src/ai/summary';
 import { templateLine } from '../../server/src/ai/templates';
-import { newGame, nextBall, type GameState } from '../../server/src/cricket/game';
+import { nextBall } from '../../server/src/cricket/game';
 import { MemoryBus } from '../../server/src/bus/memory';
-import { loadConfig } from '../../server/src/config';
 import { createRng } from '../../server/src/sim/rng';
+import { fakeAi, noAi, play } from './fixtures';
 
 // ---- fixtures -----------------------------------------------------------------
-function play(secret: string, upToBalls: number): { game: GameState; balls: Ball[] } {
-  let game = newGame('demo', 1);
-  const balls: Ball[] = [];
-  for (let seq = 1; seq <= upToBalls && !game.complete; seq++) {
-    const r = nextBall(game, createRng(secret, 'demo', 1, seq), { matchId: 'demo', seq, ts: seq });
-    balls.push(r.ball);
-    game = r.next;
-  }
-  return { game, balls };
-}
 const midChase = play('eval-seed', 190); // well into the 2nd innings
 const firstInn = play('eval-seed', 40);
-
-/** A fake LLM: returns whatever the test scripts, through the real gateway code path. */
-function fakeAi(reply: (body: any) => string | null): AiGateway {
-  const config = loadConfig({ NODE_ENV: 'test', GROQ_API_KEY: 'fake' });
-  const fetchImpl = (async (_url: string, init: any) => {
-    const body = JSON.parse(init.body);
-    const text = reply(body);
-    if (text === null) return new Response('{}', { status: 503 });
-    return new Response(JSON.stringify({ choices: [{ message: { content: text } }] }), { status: 200 });
-  }) as unknown as typeof fetch;
-  return new AiGateway(config, null, fetchImpl);
-}
-const noAi = new AiGateway(loadConfig({ NODE_ENV: 'test' }), null);
 
 // ---- 1. the guard ---------------------------------------------------------------
 describe('groundingGuard', () => {
@@ -157,7 +132,7 @@ describe('templates never contain a number that is not in their facts', () => {
     it.each(intents)(`%s (innings ${g.innings.length})`, (intent) => {
       const a = buildAnswer(intent, g, { player: null, n: 3 })!;
       expect(a).toBeTruthy();
-      const verdict = groundingGuard(a.template, factsForGuard(a, [g.gameNo, g.innings.length]), 'facts');
+      const verdict = groundingGuard(a.template, factsForGuard(a), 'facts');
       expect(verdict, `${a.template} -> ${verdict.reason}`).toMatchObject({ ok: true });
     });
   }

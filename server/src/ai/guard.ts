@@ -5,6 +5,8 @@
  *  1. NUMBERS: every number in the text (digits, number words, "fifty", "century",
  *     ordinals) must be one of the numbers in the facts (incl. pre-computed derived
  *     values like strike rate / economy, compared at 1-2 decimals).
+ *     And it must be used for the right thing: "9 off 21 balls" is rejected when the facts
+ *     say 21 off 9, because 9 is not a "runs" fact and 21 is not a "balls" fact.
  *  2. NAMES: every capitalised word that isn't sentence-initial or common English must
  *     belong to a player/team that is actually in the facts.
  *  3. EVENTS: event words must match what happened:
@@ -15,8 +17,14 @@
 import { ROSTER_NAMES } from '../cricket/players';
 import { checkBlocklist } from '../chat/blocklist';
 
+/** What a number in a sentence can count. */
+export type Unit = 'runs' | 'balls' | 'wickets' | 'overs' | 'fours' | 'sixes';
+export type Units = Record<Unit, number[]>;
+
 export interface GuardFacts {
   numbers: number[];
+  /** the same numbers, grouped by what they count */
+  units: Units;
   names: string[];
   events: { wicket: boolean; four: boolean; six: boolean; wide: boolean; noball: boolean; dot: boolean; freeHit: boolean };
 }
@@ -115,6 +123,59 @@ const RE = {
   dot: /\bdot\b/i,
 };
 
+/** Which facts field counts what. Fields not listed (economy, strike rate…) have no unit. */
+const UNIT_OF_KEY: Record<string, Unit> = {
+  runs: 'runs', need: 'runs', target: 'runs', teamRuns: 'runs', total: 'runs',
+  balls: 'balls', ballsLeft: 'balls', dots: 'balls',
+  wickets: 'wickets', wicket: 'wickets',
+  overs: 'overs', n: 'overs',
+  fours: 'fours', inningsFours: 'fours', sixes: 'sixes', inningsSixes: 'sixes',
+};
+
+/** Group a facts object's numbers by what they count (walks nested objects and arrays). */
+export function unitsIn(value: unknown, out: Units = { runs: [], balls: [], wickets: [], overs: [], fours: [], sixes: [] }): Units {
+  if (Array.isArray(value)) value.forEach((v) => unitsIn(v, out));
+  else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      const unit = UNIT_OF_KEY[k];
+      if (unit && v !== null && v !== '' && Number.isFinite(Number(v))) out[unit].push(Number(v));
+      else unitsIn(v, out);
+    }
+  }
+  return out;
+}
+
+/** "twenty-one runs from nine balls" -> "21 runs from 9 balls", so claims can be read with one regex. */
+function digitise(text: string): string {
+  const tens = Object.keys(TENS).join('|');
+  const units = Object.keys(UNITS).join('|');
+  return text
+    .toLowerCase()
+    .replace(new RegExp(`\\b(${tens})[- ](${units})\\b`, 'g'), (_, t: string, u: string) => String(TENS[t] + UNITS[u]))
+    .replace(new RegExp(`\\b(${tens}|${units})\\b`, 'g'), (w) => String(TENS[w] ?? UNITS[w]));
+}
+
+/** Check numbers that say what they count: "21 off 9", "3/34", "4 wickets". Returns the first wrong claim. */
+function wrongClaim(text: string, u: Units): string | null {
+  const t = digitise(text);
+  const is = (unit: Unit, n: string) => u[unit].includes(Number(n));
+  for (const [claim, a, b, overs] of t.matchAll(/\b(\d+)(?: runs?)? (?:off|from|in) (?:just |only )?(\d+(?:\.\d+)?)( overs?)?\b/g)) {
+    if (!is('runs', a) || !is(overs ? 'overs' : 'balls', b)) return claim;
+  }
+  // Team score (runs/wickets) or bowling figures (wickets/runs).
+  for (const [claim, a, b] of t.matchAll(/\b(\d+)(?:\/| for )(\d+)\b/g)) {
+    if (!(is('runs', a) && is('wickets', b)) && !(is('wickets', a) && is('runs', b))) return claim;
+  }
+  for (const [claim, n, word] of t.matchAll(/\b(\d+(?:\.\d+)?) (runs?|balls?|wickets?|overs?|fours|sixes)\b/g)) {
+    const unit = (word.endsWith('s') ? word : `${word}s`) as Unit;
+    if (!is(unit, n)) return claim;
+  }
+  return null;
+}
+
+/** Comparisons with anything outside this match can't be checked, so they are never allowed. */
+const OUTSIDE_CLAIM = /\b(records?|career|season|history|historic|personal best|all[- ]time|of the tournament)\b/i;
+
 export function groundingGuard(text: string, facts: GuardFacts, _mode: 'ball' | 'facts'): GuardResult {
   if (!text || !text.trim()) return { ok: false, reason: 'empty' };
   if (text.length > 600) return { ok: false, reason: 'too long' };
@@ -126,6 +187,9 @@ export function groundingGuard(text: string, facts: GuardFacts, _mode: 'ball' | 
   for (const n of extractNumbers(text)) {
     if (!numberAllowed(n, facts.numbers)) return { ok: false, reason: `number ${n} not in facts` };
   }
+  const wrong = wrongClaim(text, facts.units);
+  if (wrong) return { ok: false, reason: `"${wrong}" doesn't match the facts` };
+  if (OUTSIDE_CLAIM.test(text)) return { ok: false, reason: 'claim about something outside this match' };
 
   const names = nameTokensOk(text, facts.names);
   if (!names.ok) return { ok: false, reason: `unknown name "${names.bad}"` };
