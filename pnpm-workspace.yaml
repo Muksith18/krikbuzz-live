@@ -4,3 +4,7 @@ packages:
   - web
 onlyBuiltDependencies:
   - esbuild
+# Fixed versions of transitive packages with security advisories (pnpm audit).
+overrides:
+  'workbox-build>glob': ^14.0.0
+  'tsup>esbuild': ^0.28.1

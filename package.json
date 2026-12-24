@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "pnpm --parallel -r dev",
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r typecheck && tsc -p tests",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:contract": "vitest run --config tests/vitest.contract.config.ts",
@@ -23,7 +23,7 @@
     "@types/ws": "^8.18.2",
     "tsx": "^4.20.0",
     "typescript": "~5.9.3",
-    "vitest": "^3.2.7",
+    "vitest": "^4.1.12",
     "ws": "^8.23.4"
   }
 }

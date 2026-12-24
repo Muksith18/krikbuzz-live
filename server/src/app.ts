@@ -194,10 +194,10 @@ export async function buildApp(config: Config, db: Db, bus: Bus, opts: { logger?
     await app.register(fastifyStatic, {
       root: webDist,
       wildcard: false,
-      setHeaders(res, path) {
+      setHeaders(reply, path) {
         // Hashed assets are immutable; the HTML shell and service worker must revalidate.
-        if (/[/\\]assets[/\\]/.test(path)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        else res.setHeader('Cache-Control', 'no-cache');
+        if (/[/\\]assets[/\\]/.test(path)) reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+        else reply.header('Cache-Control', 'no-cache');
       },
     });
   }

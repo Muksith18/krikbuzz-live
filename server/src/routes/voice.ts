@@ -29,7 +29,7 @@ export function voiceRoutes(app: FastifyInstance, ctx: AppContext): void {
     if (file.file.truncated) throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'Audio must be under 1 MB (about 15 seconds)');
 
     const form = new FormData();
-    form.append('file', new Blob([audio], { type }), `question.${type.split('/')[1]}`);
+    form.append('file', new Blob([new Uint8Array(audio)], { type }), `question.${type.split('/')[1]}`);
     form.append('model', 'whisper-large-v3-turbo');
     form.append('language', 'en');
     form.append('response_format', 'json');
