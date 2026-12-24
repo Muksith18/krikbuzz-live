@@ -34,7 +34,7 @@ export function useMatchFeed(matchId: string) {
     let sock: MatchSocket | null = null;
     setError(null);
 
-    (async () => {
+    void (async () => {
       try {
         const s = await api<MatchSummary>(`/api/matches/${encodeURIComponent(matchId)}`);
         if (cancelled) return;

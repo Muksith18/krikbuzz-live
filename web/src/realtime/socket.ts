@@ -32,7 +32,9 @@ export class MatchSocket {
   connect(): void {
     this.closed = false;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${location.host}/ws?matchId=${encodeURIComponent(this.matchId)}&since=${this.lastSeq}`;
+    // lastSeq came from the server: make sure only a whole number can reach the URL.
+    const since = Number.isSafeInteger(this.lastSeq) ? Number(this.lastSeq) : 0;
+    const url = `${proto}//${location.host}/ws?matchId=${encodeURIComponent(this.matchId)}&since=${since}`;
     this.h.onState(this.attempt === 0 ? 'connecting' : 'reconnecting');
     const ws = new WebSocket(url);
     this.ws = ws;

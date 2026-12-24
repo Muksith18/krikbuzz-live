@@ -37,7 +37,8 @@ export function ScorecardView({ matchId, version }: { matchId: string; version: 
         setCard(c);
         setError(null);
         try {
-          localStorage.setItem(`kb_scorecard_${matchId}`, JSON.stringify({ card: c, savedAt: Date.now() }));
+          // Accepted: `c` is our own server's public scorecard, and React escapes it when it is shown.
+          localStorage.setItem(`kb_scorecard_${matchId}`, JSON.stringify({ card: c, savedAt: Date.now() })); // NOSONAR
         } catch {
           /* storage full: offline copy is best-effort */
         }

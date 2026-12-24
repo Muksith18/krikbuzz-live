@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { askSchema, type InningsSummary } from '@krikbuzz/shared';
 import type { AppContext } from '../context';
@@ -22,7 +23,7 @@ export function askRoutes(app: FastifyInstance, ctx: AppContext): void {
     const game = balls.length ? foldGame(row.id, gameNo, balls) : null;
     // Per-network LLM allowance (well below the shared budget). Past it, answers are
     // the deterministic templates: still correct, never a 429.
-    const llm = await ctx.bus.rateReserve(`rl:ask-llm:${clientNetwork(req)}`, `${Date.now()}-${Math.random()}`, 5, 60_000);
+    const llm = await ctx.bus.rateReserve(`rl:ask-llm:${clientNetwork(req)}`, randomUUID(), 5, 60_000);
     return ctx.ask.answer(question, game, balls.length ? balls[balls.length - 1].seq : row.last_seq, llm.ok && row.id !== 'smoke'); // the smoke-test match never uses AI quota
   });
 

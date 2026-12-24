@@ -34,8 +34,8 @@ export function Status() {
       api<StatusData>('/api/status')
         .then((d) => !stop && (setS(d), setError(null)))
         .catch(() => !stop && setError('Status is unavailable right now.'));
-    tick();
-    const t = setInterval(tick, 5000);
+    void tick();
+    const t = setInterval(() => void tick(), 5000);
     return () => {
       stop = true;
       clearInterval(t);

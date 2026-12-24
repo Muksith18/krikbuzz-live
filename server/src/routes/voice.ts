@@ -3,6 +3,7 @@
  * The browser records <= 8 s of audio; we transcribe it with Groq Whisper and run the
  * normal (grounded) Ask pipeline. Signed-in fans only, 5 per minute, 1 MB max.
  */
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { foldGame } from '../cricket/game';
 import type { AppContext } from '../context';
@@ -54,7 +55,7 @@ export function voiceRoutes(app: FastifyInstance, ctx: AppContext): void {
 
     const balls = await gameBalls(ctx.db, row.id, row.current_game_no);
     const game = balls.length ? foldGame(row.id, row.current_game_no, balls) : null;
-    const llm = await ctx.bus.rateReserve(`rl:ask-llm:${clientNetwork(req)}`, `${Date.now()}-${Math.random()}`, 5, 60_000);
+    const llm = await ctx.bus.rateReserve(`rl:ask-llm:${clientNetwork(req)}`, randomUUID(), 5, 60_000);
     const answer = await ctx.ask.answer(transcript, game, balls.length ? balls[balls.length - 1].seq : row.last_seq, llm.ok);
     return { transcript, ...answer };
   });

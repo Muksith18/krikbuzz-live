@@ -42,7 +42,7 @@ async function logModeration(ctx: AppContext, matchId: string, userId: string, t
 async function onBlocked(ctx: AppContext, matchId: string, user: AuthedUser, text: string, stage: string, reason: string, ip: string) {
   const shared = protectedEmails(ctx.config).includes(user.email);
   const strikeKey = shared ? `rl:blocks:${user.id}:${ip}` : `rl:blocks:${user.id}`;
-  const strike = await ctx.bus.rateReserve(strikeKey, `${Date.now()}-${Math.random()}`, MUTE_AFTER_BLOCKS, 10 * 60_000);
+  const strike = await ctx.bus.rateReserve(strikeKey, randomUUID(), MUTE_AFTER_BLOCKS, 10 * 60_000);
   // Only counted blocks are logged, so a flood of abuse can't fill the database.
   if (strike.ok) return logModeration(ctx, matchId, user.id, text, stage, reason);
   if (shared) await ctx.bus.set(`mute:${user.id}:${ip}`, '1', 10 * 60_000);
