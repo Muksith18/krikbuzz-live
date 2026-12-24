@@ -6,12 +6,14 @@
 import { execFileSync } from 'node:child_process';
 
 const BASE = (process.env.TARGET_URL ?? 'http://localhost').replace(/\/$/, '');
+// Full path (GitHub's Ubuntu runners), so a changed PATH can't run another program.
+const DOCKER = '/usr/bin/docker';
 const ORIGIN = process.env.ORIGIN_VERIFY;
 const hdrs: Record<string, string> = ORIGIN ? { 'x-origin-verify': ORIGIN } : {};
 
 function containerIsLeader(name: string): boolean {
   try {
-    const out = execFileSync('docker', [
+    const out = execFileSync(DOCKER, [
       'exec',
       name,
       'node',
@@ -30,9 +32,9 @@ async function main() {
   if (!leader) throw new Error('no leader found');
   console.log(`killing leader ${leader} with SIGKILL (lock is NOT released; it must expire)`);
   const killedAt = Date.now();
-  execFileSync('docker', ['kill', '-s', 'KILL', leader]);
+  execFileSync(DOCKER, ['kill', '-s', 'KILL', leader]);
   await new Promise((r) => setTimeout(r, 15_000));
-  execFileSync('docker', ['start', leader]);
+  execFileSync(DOCKER, ['start', leader]);
 
   // Server timestamps (ball.ts) show the cadence the simulator actually achieved.
   const res = await fetch(`${BASE}/api/matches/demo/balls?since=0&limit=5000`, { headers: hdrs });
